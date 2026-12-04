@@ -1,0 +1,32 @@
+:root { color-scheme: light; font: 100%/1.62 system-ui, sans-serif; color: #1f302d; background: #f6f5ef; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 52rem; margin: auto; padding: 2.25rem clamp(1rem, 5vw, 3rem) 4rem; overflow-wrap: anywhere; }
+header { padding: 1.2rem 0 1.6rem; border-top: .38rem solid #17564c; border-bottom: 1px solid #a2ada4; }
+h1, h2 { font-family: ui-serif, Georgia, serif; line-height: 1.12; text-wrap: balance; }
+h1 { font-size: clamp(2.25rem, 7vw, 4rem); letter-spacing: -.04em; margin: .65rem 0; }
+h2 { margin: 0 0 .7rem; font-size: clamp(1.65rem, 4vw, 2.15rem); }
+section { margin-block: 2.6rem; }
+p { margin: .7rem 0; }
+.kicker, .byline { font-size: .93rem; color: #42564f; }
+.kicker { font-weight: 700; letter-spacing: .045em; }
+.lead { font-size: clamp(1.12rem, 2.3vw, 1.45rem); line-height: 1.45; }
+strong { color: #144d42; }
+a { color: #125148; text-underline-offset: .18em; }
+a:hover { text-decoration-thickness: .14em; }
+a:focus-visible { outline: 3px solid #a34213; outline-offset: 3px; }
+nav { display: flex; flex-wrap: wrap; gap: .3rem 1.35rem; margin-top: 1.25rem; }
+nav a { padding: .2rem 0; }
+code { font: .93em/1.5 ui-monospace, Menlo, monospace; }
+pre { white-space: pre-wrap; background: #e6ece5; border-left: .22rem solid #17564c; padding: .9rem 1rem; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+caption { text-align: left; font-weight: 650; padding-bottom: .55rem; }
+th, td { text-align: right; padding: .48rem .55rem; border-bottom: 1px solid #bac3ba; }
+th:first-child { text-align: left; }
+thead { color: white; background: #284b41; }
+tbody th { font-weight: 500; }
+.pair-start th, .pair-start td { border-top: 2px solid #687b70; }
+ul { padding-left: 1.35rem; }
+li + li { margin-top: .5rem; }
+@media (max-width: 30rem) { main { padding-top: 1rem; } th, td { padding: .45rem .3rem; } table { font-size: .94rem; } }
+@media print { :root { color: black; background: white; } main { max-width: none; padding: 0; } nav { display: none; } pre, tr { break-inside: avoid; } }

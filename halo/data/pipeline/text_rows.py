@@ -1,10 +1,13 @@
 """Text row processors: the per-row chat render and tokenization a coordinated map runs over a text corpus."""
 
 import functools
+import json
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
-from transformers import PreTrainedTokenizer
+from tokenizers.processors import ByteLevel, TemplateProcessing
+from transformers import PreTrainedTokenizer, PreTrainedTokenizerFast
 
 from halo.data.chat_render import (
     render_chat_template,
@@ -152,31 +155,73 @@ def build_chat_row_processor(
     return process_row
 
 
+def _supports_native_bfd_prefix(tokenizer: PreTrainedTokenizer) -> bool:
+    """Only the stock HF scalar encoder, with no ID-rewriting postprocessor or stochastic BPE."""
+    cls = type(tokenizer)
+    if not issubclass(cls, PreTrainedTokenizerFast) or tokenizer.split_special_tokens:
+        return False
+    hooks = (
+        "__call__",
+        "_encode_plus",
+        "_convert_encoding",
+        "_get_padding_truncation_strategies",
+        "set_truncation_and_padding",
+        "_switch_to_input_mode",
+    )
+    if any(
+        name in vars(tokenizer) or getattr(cls, name, None) is not getattr(PreTrainedTokenizerFast, name, None)
+        for name in hooks
+    ):
+        return False
+    backend = tokenizer.backend_tokenizer
+    if getattr(backend.model, "dropout", None):
+        return False
+    post = backend.post_processor
+    if isinstance(post, TemplateProcessing):
+        # Transformers can rebuild a vanilla tokenizer's postprocessor as the identity template "$A:0".
+        return json.loads(post.__getstate__())["single"] == [{"Sequence": {"id": "A", "type_id": 0}}]
+    return post is None or isinstance(post, ByteLevel)
+
+
 def build_text_row_processor(
     tokenizer: PreTrainedTokenizer,
     max_length: int,
     text_field: str = "text",
     append_eos: bool = True,
     truncate: bool = True,
+    *,
+    compact_mask: bool = False,
+    before_bfd: bool = False,
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
-    """Row map for raw-text (pretraining) documents: a trailing EOS per document so packing keeps boundaries, the typed
-    rejection row for empty text. ``truncate=False`` when packing leaves the overflow to the strategy (``bfd_split``
-    keeps it, ``bfd`` drops it)."""
-    eos_id = tokenizer.eos_token_id
+    """Unpacked documents reserve an EOS slot; BFD keeps the prefix of the document with EOS already appended."""
+    eos_id = tokenizer.eos_token_id if append_eos else None
+    before_bfd = before_bfd and compact_mask and not truncate and _supports_native_bfd_prefix(tokenizer)
+    if before_bfd:
+        # Truncation is mutable engine state. The caller may reuse this tokenizer for a non-BFD map.
+        tokenizer = deepcopy(tokenizer)
+        backend = tokenizer.backend_tokenizer
+        backend.no_padding()
+        backend.enable_truncation(max_length=max_length, direction="right")
 
     def process_row(row: dict[str, Any]) -> dict[str, Any]:
         text = row.get(text_field)
         if not isinstance(text, str) or not text:
-            return build_rejection_row()
+            return {"input_ids": [0], "keep": False} if compact_mask else build_rejection_row()
+        if before_bfd:
+            ids = tokenizer.backend_tokenizer.encode_batch_fast([text], add_special_tokens=False)[0].ids
+            if eos_id is not None and len(ids) < max_length:
+                ids.append(eos_id)
+            return {"input_ids": ids, "keep": bool(ids)}
         ids = tokenizer(text, add_special_tokens=False, truncation=False)["input_ids"]
-        add_eos = append_eos and eos_id is not None
-        # Reserve the last slot for EOS before appending, so an at/over-max_length doc keeps its EOS.
+        # An at/over-limit unpacked document, unlike a BFD prefix, keeps its EOS.
         if truncate:
-            cap = max_length - 1 if add_eos else max_length
+            cap = max_length - 1 if eos_id is not None else max_length
             if len(ids) > cap:
                 ids = ids[:cap]
-        if add_eos:
+        if eos_id is not None:
             ids = ids + [eos_id]
+        if compact_mask:
+            return {"input_ids": ids, "keep": bool(ids)}
         return {"input_ids": ids, "attention_mask": [1] * len(ids)}
 
     return process_row

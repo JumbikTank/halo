@@ -3,6 +3,7 @@
 import logging
 import os
 from dataclasses import asdict
+from functools import partial
 from typing import Any
 
 from datasets import Dataset, DatasetDict
@@ -124,7 +125,11 @@ def _tokenize_splits(
     config: PreprocessingConfig,
     eos_token_ids: frozenset[int] | None,
 ) -> dict[str, Dataset]:
-    tokenize = tokenize_vlm_dataset if config.is_vlm else tokenize_dataset
+    tokenize = (
+        tokenize_vlm_dataset
+        if config.is_vlm
+        else partial(tokenize_dataset, before_bfd=config.pack_sequences and config.packing_strategy == "bfd")
+    )
     tokenized = {}
     for split, split_data in splits.items():
         if split_data is None:

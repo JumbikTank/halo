@@ -4,11 +4,13 @@ import logging
 import os
 import shutil
 import tempfile
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import pytest
 from datasets import Dataset, load_from_disk
 from huggingface_hub.errors import EntryNotFoundError
+from transformers import PreTrainedTokenizerFast
+from trl.data_utils import pack_dataset
 
 from halo.data.chat_render import resolve_final_turn_closers
 from halo.data.preprocessed import metadata as mod
@@ -31,6 +33,7 @@ from halo.data.turn_markers import resolve_eos_token_ids
 from tests.common.effort_templates import LEVEL_LINES, QWEN3_6_EFFORT_TEMPLATE
 from tests.common.models import QWEN3_0_6B
 from tests.common.open_turn_templates import GLM_ANSWER_CLOSER, load_open_turn_tokenizer
+from tests.common.tiny_models import word_level_tokenizer
 from tests.common.tokenizers import load_cached_tokenizer, resolve_cached_eos_token_ids
 
 
@@ -109,6 +112,124 @@ def test_tokenize_dataset():
     assert len(row["input_ids"]) == len(row["attention_mask"])
 
     print("  tokenize_dataset: PASSED")
+
+
+@pytest.fixture
+def raw_pack_config(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "cache"))
+    return PreprocessingConfig(
+        model_name_or_path="local-word-level",
+        mode="text",
+        text_field="body",
+        max_length=4,
+        pack_sequences=True,
+        packing_strategy="bfd",
+        num_proc=1,
+    )
+
+
+@pytest.mark.parametrize(
+    ("side", "append_eos", "has_eos"),
+    [("right", True, True), ("left", True, True), ("right", False, True), ("right", True, False)],
+    ids=["eos", "left", "disabled-eos", "missing-eos"],
+)
+def test_raw_bfd_artifact_matches_stock_pack_without_shortening_the_token_map(
+    raw_pack_config, tmp_path, side, append_eos, has_eos
+):
+    words = "one two three four five café 雪 tail".split()
+    tokenizer = word_level_tokenizer(words)
+    tokenizer.truncation_side = side
+    if not has_eos:
+        tokenizer.eos_token = None
+    config = replace(raw_pack_config, append_eos=append_eos)
+    longest = "雪 two three four tail"
+    texts = [None, "", "  ", "café", "one two three", "two three four five", longest, "outofvocab"]
+    source = Dataset.from_dict({"body": texts})
+
+    # Empty/null source rows are rejected; whitespace tokenizes to nothing but can still carry an EOS.
+    eos = [tokenizer.eos_token_id] if append_eos and has_eos else []
+    full = [tokenizer.convert_tokens_to_ids(text.split()) + eos for text in texts if text]
+    full = [ids for ids in full if ids]
+    reference = pack_dataset(Dataset.from_dict({"input_ids": full}), config.max_length, "bfd")
+
+    output = str(tmp_path / "artifact")
+    preprocess_dataset(source, tokenizer, config, output_dir=output)
+    baked = load_from_disk(output)["train"]
+    assert baked[:] == reference.with_format(None)[:]
+    assert baked.features == reference.features
+
+    # Reuse the identical input, tokenizer, split and cache. Only the packer is entitled to discard the tail.
+    long_ids = tokenizer.convert_tokens_to_ids(longest.split())
+    assert tokenizer.backend_tokenizer.encode(longest, add_special_tokens=False).ids == long_ids
+    assert tokenize_dataset(source, tokenizer, config)[:] == {"input_ids": full}
+    expected = long_ids[: config.max_length] if side == "right" else long_ids[-config.max_length :]
+    assert (
+        tokenizer(longest, add_special_tokens=False, truncation=True, max_length=config.max_length).input_ids
+        == expected
+    )
+
+
+@pytest.mark.parametrize("all_present", [True, False])
+def test_packed_keep_preserves_reordered_duplicate_documents(raw_pack_config, all_present):
+    tokenizer = word_level_tokenizer(["a", "b"])
+    vocab = tokenizer.get_vocab()
+    source = Dataset.from_dict({"body": [None, "", "a a a a", "b b b b"]})
+    # First worker sees only rejects in the mixed case; the second sees distinct, duplicated survivors.
+    selected = ([2, 3] if all_present else [0, 1]) * 4 + [3, 2, 3, 3, 2, 2, 3, 2]
+    tokens = {2: vocab["a"], 3: vocab["b"]}
+    expected = [[tokens[i]] * 4 for i in selected if i in tokens]
+    baked = preprocess_dataset(
+        source.select(selected), tokenizer, replace(raw_pack_config, num_proc=2, append_eos=False)
+    )["train"]
+    assert baked[:] == pack_dataset(Dataset.from_dict({"input_ids": expected}), 4, "bfd").with_format(None)[:]
+
+
+def test_packed_keep_distinguishes_empty_from_entirely_rejected_split(raw_pack_config):
+    tokenizer = word_level_tokenizer(["a"])
+    source = Dataset.from_dict({"body": ["", None]})
+    with pytest.raises(ValueError, match=r"Every example in the 'train' split was dropped during tokenization"):
+        preprocess_dataset(source, tokenizer, raw_pack_config)
+    with pytest.raises(ValueError, match="Cannot pack the train split: it has no rows"):
+        preprocess_dataset(source.select([]), tokenizer, raw_pack_config)
+
+
+@pytest.mark.parametrize("strategy", ["bfd_split", "wrapped"])
+def test_raw_overflow_packs_keep_the_tail_after_a_bfd_bake(raw_pack_config, strategy):
+    words = "a b c d e tail last".split()
+    tokenizer = word_level_tokenizer(words)
+    source = Dataset.from_dict({"body": ["a b c d e tail", "last"]})
+    first, rest, last = (
+        tokenizer.convert_tokens_to_ids(words[:4]),
+        tokenizer.convert_tokens_to_ids(words[4:6]),
+        [tokenizer.convert_tokens_to_ids("last")],
+    )
+    eos = [tokenizer.eos_token_id]
+    rest += eos
+    assert preprocess_dataset(source, tokenizer, raw_pack_config)["train"][:] == {
+        "input_ids": [first, last + eos],
+        "seq_lengths": [[4], [2]],
+    }
+    packed = preprocess_dataset(source, tokenizer, replace(raw_pack_config, packing_strategy=strategy))["train"]
+    if strategy == "wrapped":
+        assert packed[:] == {"input_ids": [first, rest + last, eos], "seq_lengths": [[4], [3, 1], [1]]}
+    else:
+        assert packed[:] == {"input_ids": [first, rest, last + eos], "seq_lengths": [[4], [3], [2]]}
+
+
+class _LowercaseFastTokenizer(PreTrainedTokenizerFast):
+    """Lowercasing in the public encoder, not the backend: bypassing this wrapper emits unknowns."""
+
+    def __call__(self, text, **kwargs):
+        text = text.lower() if isinstance(text, str) else [item.lower() for item in text]
+        return super().__call__(text, **kwargs)
+
+
+def test_raw_bfd_respects_a_custom_fast_encoder(raw_pack_config):
+    base = word_level_tokenizer(("a", "b", "c", "d", "tail"))
+    tokenizer = _LowercaseFastTokenizer(tokenizer_object=base.backend_tokenizer, **base.special_tokens_map)
+    source = Dataset.from_dict({"body": ["A B C D TAIL"]})
+    packed = preprocess_dataset(source, tokenizer, raw_pack_config)["train"]
+    assert packed[:] == {"input_ids": [tokenizer.convert_tokens_to_ids(["a", "b", "c", "d"])], "seq_lengths": [[4]]}
 
 
 def test_the_bake_renders_each_rows_level():

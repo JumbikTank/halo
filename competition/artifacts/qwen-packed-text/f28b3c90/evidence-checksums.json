@@ -1,0 +1,49 @@
+{
+  "row": "qwen3-4b-data-processing-cpu16",
+  "measured_base": "db5cca3f2f529557a50dc9c76d116469dfbbdb32",
+  "measured_candidate": "f28b3c90a445f67384a40f76ce938879b9e05b0b",
+  "source_archive_sha256": "104b6736c8c3d69e545779491d7c59f139d633b8de545b8e688c1bd32ec6ce4f",
+  "public_files_sha256": {
+    "reference.txt": "884624914e15a7d57741433a6f3926a675071877c2348da097bdf33a5bc63d00",
+    "result.json": "52b12f21e85cc408c73686220884693f306e9e1518fd7cfd95bb63c1d12a32d1",
+    "launch-evidence.json": "2f10bdc8f7ace9be16eb4970eb14bf79ab29e1b3920f3f371e339cc95bccd485"
+  },
+  "measured_source_files_sha256": {
+    "halo/data/pipeline/text_rows.py": "b300be08683967fd2943ad161cb135ec5cc4f291df399de89667c90458e95903",
+    "halo/data/preprocessed/preparation.py": "4c50a58f96dfc86526519f843995964e53748eebe7be364ed64ae649e0817bfc",
+    "halo/data/preprocessed/tokenization.py": "a4be83a7dbe155f844e36705de4dd2e003faffb69c85243528dcce4ef5da820d",
+    "tests/cpu/data/test_preprocessing.py": "74135e470de489c3b7594e0f2f220a9099068003be49c42eb3bf20a74dc1a7f7",
+    "tests/cpu/data/test_rejection_sentinels.py": "8f47db5e9af7a810597ad1efaedbd1b4c747a4066b5164295cfcbdbde4b47cc2"
+  },
+  "retained": "Reference report and result.json are unmodified. The result includes ephemeral /tmp launch directories. The standalone companion retains selected fields from all eight child launches, in pair order, with the warm-ups labelled separately. The source archive and the companion have different checksums.",
+  "omitted_from_companion": [
+    "scheduler receipt, billing reservation, provider object/image IDs, checkout branch, command lines, environment and log text",
+    "machine and load diagnostics, temporary filesystem paths, per-launch identity and fields not listed below"
+  ],
+  "launch_fields": [
+    "outcome",
+    "seconds"
+  ],
+  "recording_fields": [
+    "input_rows",
+    "output_rows",
+    "output_tokens",
+    "input_rows_per_second",
+    "output_tokens_per_second",
+    "total_s",
+    "cpu_seconds",
+    "cgroup_cpu_seconds",
+    "workers",
+    "cpus_pinned",
+    "max_length",
+    "packing_strategy",
+    "output_columns",
+    "digest_columns",
+    "digest_block_rows",
+    "batch_digests",
+    "stage_seconds",
+    "versions",
+    "config_sha256",
+    "tokenizer_sha256"
+  ]
+}

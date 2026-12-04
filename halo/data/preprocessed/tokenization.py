@@ -3,6 +3,7 @@
 import functools
 import logging
 from collections.abc import Callable
+from copy import copy
 from typing import Any
 
 import torch
@@ -21,7 +22,13 @@ from halo.data.completion_spans import (
     resolve_span_bounds,
 )
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS, reject_unsupported_media_parts, resolve_json_value
-from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
+from halo.data.pipeline.coordinated_map import (
+    coordinated_dataset_operation,
+    coordinated_filter,
+    coordinated_map,
+    resolve_map_num_proc,
+)
+from halo.data.pipeline.map_cache_key import map_cache_file_name
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import build_chat_row_processor, build_text_row_processor, text_render_kwargs
 from halo.data.pipeline.vlm_rows import build_vlm_history
@@ -103,6 +110,28 @@ def resolve_label_eos_token_ids(config: PreprocessingConfig, tokenizer: PreTrain
     return resolve_eos_token_ids(tokenizer, hf_config, generation_config)
 
 
+def _keep_mask(flags: list[bool]) -> list[bool]:
+    return flags
+
+
+def _filter_packed_text(dataset: Dataset, desc: str, **filter_kwargs) -> Dataset:
+    keep = dataset.data.column("keep")
+    # A uniform physical column makes every logical selection uniform, including reordered duplicates.
+    if keep.null_count == 0 and keep.index(False).as_py() == -1:
+        return dataset.remove_columns("keep")
+    if keep.index(True).as_py() == -1:
+        return dataset.select(range(0)).remove_columns("keep")
+    # Project before the indexed gather, not just before the callback: token lists can dwarf the bitmap.
+    selected = dataset.select_columns("keep").filter(
+        _keep_mask, batched=True, input_columns=["keep"], desc=desc, **filter_kwargs
+    )
+    # Dataset.filter stores physical indices, already composed with its source view. Projection does not change them.
+    result = copy(dataset)
+    result._indices = selected._indices
+    result._fingerprint = selected._fingerprint
+    return result.remove_columns("keep")
+
+
 def _drop_rejected_rows(
     tokenized: Dataset,
     config: PreprocessingConfig,
@@ -114,11 +143,28 @@ def _drop_rejected_rows(
 ) -> Dataset:
     """Refuses a split that lost every row: a config error, and ``cause`` names the ones that apply to ``stage``."""
     original_len = len(tokenized)
-    tokenized = coordinated_filter(
-        tokenized,
-        is_valid_example,
-        desc=f"filtering {split_name}",
-        num_proc=resolve_map_num_proc(config.num_proc),
+    desc = f"filtering {split_name}"
+    packed_text = config.mode == "text" and config.pack_sequences
+    tokenized = (
+        coordinated_dataset_operation(
+            functools.partial(_filter_packed_text, tokenized, desc),
+            dataset=tokenized,
+            operation_name=desc,
+            num_proc=1,
+            cache_file_name=map_cache_file_name("filter", _filter_packed_text, tokenized, desc, {}),
+        )
+        if packed_text
+        and original_len
+        and tokenized.format["type"] is None
+        and "keep" in tokenized.format["columns"]
+        and not tokenized.list_indexes()
+        else coordinated_filter(
+            tokenized,
+            bool if packed_text else is_valid_example,
+            desc=desc,
+            num_proc=resolve_map_num_proc(config.num_proc),
+            **({"input_columns": ["keep"]} if packed_text else {}),
+        )
     )
     filtered_len = len(tokenized)
 
@@ -130,6 +176,8 @@ def _drop_rejected_rows(
         )
 
     report_rejected_rows(original_len, filtered_len, context)
+    if packed_text and "keep" in tokenized.column_names:
+        return tokenized.remove_columns("keep")
     return tokenized
 
 
@@ -153,7 +201,7 @@ def _reject_fully_masked_labels(tokenized: Dataset, split_name: str) -> None:
 
 
 def _row_processor(
-    config: PreprocessingConfig, tokenizer: PreTrainedTokenizer, eos_token_ids: frozenset[int] | None
+    config: PreprocessingConfig, tokenizer: PreTrainedTokenizer, eos_token_ids: frozenset[int] | None, before_bfd: bool
 ) -> Callable:
     """A packed raw-text artifact leaves the overflow to the strategy."""
     if config.mode == "text":
@@ -163,6 +211,8 @@ def _row_processor(
             text_field=config.text_field,
             append_eos=config.append_eos,
             truncate=not config.pack_sequences,
+            compact_mask=config.pack_sequences,
+            before_bfd=before_bfd and config.tokenizer_backend == "hf",
         )
     return build_chat_row_processor(
         tokenizer=tokenizer,
@@ -221,10 +271,11 @@ def tokenize_dataset(
     split_name: str = "train",
     *,
     eos_token_ids: frozenset[int] | None = None,
+    before_bfd: bool = False,
 ) -> Dataset:
-    """Input_ids and attention_mask, plus labels under ``train_on_completions_only``; resolves unset terminators.
-    Refuses ``reasoning_effort_field`` under a template that renders no level, as run setup does, since a run training
-    the baked rows renders none of them."""
+    """Input IDs, plus an attention mask unless packing raw text, and labels under ``train_on_completions_only``.
+    Only an immediate BFD consumer may discard overflow; a standalone tokenize call returns whole packed-text documents.
+    Refuses a reasoning-effort field under a template that renders no level."""
     reject_unrendered_reasoning_effort(tokenizer, config.reasoning_effort_field)
     tokenizer = resolve_tokenizer_backend(tokenizer, config.tokenizer_backend)
     if config.mode != "text" and eos_token_ids is None:
@@ -233,7 +284,7 @@ def tokenize_dataset(
     logger.info(f"Tokenizing {split_name} split ({len(dataset)} examples)...")
     tokenized = coordinated_map(
         dataset,
-        _row_processor(config, tokenizer, eos_token_ids),
+        _row_processor(config, tokenizer, eos_token_ids, before_bfd),
         desc=f"tokenizing {split_name}",
         num_proc=resolve_map_num_proc(config.num_proc),
         # Every source column goes, as at runtime: a source `labels` column would otherwise be baked as targets.

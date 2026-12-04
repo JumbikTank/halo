@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="x-dns-prefetch-control" content="off">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Faster packed-text preparation for Qwen3-4B · Halo Competition</title>
+  <link rel="icon" href="favicon.ico" sizes="16x16">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <p class="kicker">White Circle Halo Competition · opt-hf / data-processing</p>
+    <h1>Faster packed-text preparation for Qwen3-4B</h1>
+    <p class="lead">Halo prepared <strong>37.40% more input documents per second</strong> on a pinned 100,000-document sample of FineWeb-Edu. Both versions produced the same ordered token IDs and sequence lengths in the benchmark’s digest check.</p>
+    <p class="byline">Team lead: @JumbikTank</p>
+    <nav aria-label="Study sections"><a href="#method">Method</a><a href="#measurements">Measurements</a><a href="#reproduce">Reproduce</a><a href="#evidence">Evidence</a></nav>
+  </header>
+
+  <section id="method">
+    <h2>Skip work the packer discards</h2>
+    <p>Halo prepares raw text for training by tokenizing each document, filtering documents and packing the survivors into fixed-length rows. The baseline built a token-length mask for each document, decoded it during filtering, then discarded it before packing. All the filter needed was a yes or no.</p>
+    <p>The candidate stores one keep bit per document. If some documents are rejected, the filter reads the Boolean column instead of the token lists. If all survive, it skips the index that would select every row in order. Kept documents retain their order and duplicates.</p>
+    <p>Best-fit decreasing (BFD) packing also truncates a single document longer than the row limit. When the stock tokenizer can return exactly the prefix BFD keeps, the candidate stops encoding at that limit. The end-of-sequence token is included only if it fits. Neither the packer nor the reference kit changed. Chat, standalone tokenization and packers that keep overflow are not shortened.</p>
+  </section>
+
+  <section id="measurements">
+    <h2>Three scored pairs, one whole sample</h2>
+    <p>The reference kit reported median throughput of <strong>3,424.8 → 4,705.7 input documents/s</strong> (baseline → candidate). It divides the document count by preparation time, from the call to prepare the dataset through reopening the packed output. Digesting that output happens after this clock. Launch-to-exit time includes more than preparation; its median fell from <strong>46.9 to 39.2 seconds</strong>.</p>
+    <table>
+      <caption>Recorded times (seconds) for each side of each pair</caption>
+      <thead><tr><th scope="col">Pair / version</th><th scope="col">Preparation</th><th scope="col">Launch to exit</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Warm-up / baseline</th><td>29.325</td><td>47.3</td></tr>
+        <tr><th scope="row">Warm-up / candidate</th><td>21.361</td><td>40.1</td></tr>
+        <tr class="pair-start"><th scope="row">1 / baseline</th><td>29.285</td><td>47.1</td></tr>
+        <tr><th scope="row">1 / candidate</th><td>21.251</td><td>39.2</td></tr>
+        <tr class="pair-start"><th scope="row">2 / baseline</th><td>29.199</td><td>46.9</td></tr>
+        <tr><th scope="row">2 / candidate</th><td>21.422</td><td>39.3</td></tr>
+        <tr class="pair-start"><th scope="row">3 / baseline</th><td>29.172</td><td>46.5</td></tr>
+        <tr><th scope="row">3 / candidate</th><td>21.246</td><td>38.7</td></tr>
+      </tbody>
+    </table>
+    <p>The warm-up on each side is excluded. The three interleaved repeats give a ratio of median rates of <code>4705.66091007482 / 3424.7748210555155 = 1.3740059291327467</code>. That is a throughput gain of +37.40% at two decimal places, outside the kit’s 1% noise margin. It is not a 37.40% reduction in elapsed time.</p>
+    <p>Across all eight launches the kit found the same 22,199 packed rows, 90,590,358 tokens and 87 ordered digest blocks for <code>input_ids</code> and <code>seq_lengths</code>. The input, batch-digest, cold-launch and whole-launch checks passed.</p>
+  </section>
+
+  <section id="reproduce">
+    <h2>Reproduce the comparison</h2>
+    <p>Check out the submission branch <code>submit/opt-hf-qwen-100k</code> of <code>JumbikTank/halo</code> and run from its root. It contains the production code measured at <code>f28b3c90a445f67384a40f76ce938879b9e05b0b</code>; that historical commit is not needed to reproduce the test. Use <code>public.ecr.aws/whitecircle/halo:hopper-1.3.0</code> on one x86-64 Linux host with 16 available CPUs. The original run pinned CPUs 0–15. Use a writable scratch volume with room for inputs, caches and packed outputs; point <code>TMPDIR</code> there.</p>
+    <p>Interleaved measurement and report, with a fresh output location:</p>
+    <pre><code>work=$(mktemp -d "${TMPDIR:-/tmp}/qwen-prep.XXXXXX")
+python scripts/benchmarks/reference/compare.py run \
+  qwen3-4b-data-processing-cpu16 \
+  --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 \
+  --repeats 3 --root "$work/reference" --out "$work/out" \
+  --timeout 300 &amp;&amp;
+python scripts/benchmarks/reference/compare.py report "$work/out"</code></pre>
+    <p>For a single measurement, run this same command in the baseline or candidate checkout:</p>
+    <pre><code>python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16</code></pre>
+    <p>Config: <code>scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml</code>; text input, appended EOS, BFD packing, maximum length 4,096 tokens and 16 map workers. The run used Python 3.12.3, Transformers 5.24.1, tokenizers 0.23.1, datasets 5.0.1 and PyArrow 24.0.0.</p>
+  </section>
+
+  <section>
+    <h2>Platforms used</h2>
+    <p>Modal ran the baseline and candidate on the same fresh machine: one NVIDIA H100 80GB HBM3, with 16 CPU workers and 48 GiB RAM requested. This row used the CPUs, not GPU training kernels. The full reference comparison took 441.7 seconds, including warm-ups. Posted Modal usage for the app was $0.68736769.</p>
+  </section>
+
+  <section>
+    <h2>What the result does not show</h2>
+    <p>The sample and tokenizer were staged and read before each preparation clock. Each launch had fresh output and application-cache directories. This does not establish a cold operating-system page cache, a change in physical disk I/O or performance with downloads included.</p>
+    <p>The two changes were measured together. This comparison neither assigns either change a share of the gain nor measures an incremental improvement over earlier candidates. One CPU preparation row on one host is not a measure of GPU training speed, other models or datasets, or a leaderboard placement.</p>
+  </section>
+
+  <section>
+    <h2>Third-party materials</h2>
+    <ul>
+      <li><a href="https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/tree/cdbee75f17c01a7cc42f958dc650907174af0554">Qwen/Qwen3-4B-Instruct-2507 tokenizer</a>, revision <code>cdbee75f17c01a7cc42f958dc650907174af0554</code>. The benchmark did not train the model.</li>
+      <li><a href="https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/tree/87f09149ef4734204d70ed1d046ddc9ca3f2b8f9">HuggingFaceFW/fineweb-edu</a>, subset <code>sample-10BT</code>, revision <code>87f09149ef4734204d70ed1d046ddc9ca3f2b8f9</code>. The kit took the first 100,000 documents of <code>sample/10BT/000_00000.parquet</code>.</li>
+      <li>Hugging Face Tokenizers 0.23.1 supplies both the <a href="https://github.com/huggingface/tokenizers/blob/7f1623b90b5adfb9bc327d4c3468d2f70bbce262/tokenizers/src/tokenizer/mod.rs#L1349-L1368">encoder that omits character offsets</a> and the <a href="https://github.com/huggingface/tokenizers/pull/1990">early exit for a truncated prefix</a>. The Halo change selects them when the packer can discard the suffix; it does not implement a new tokenizer.</li>
+    </ul>
+  </section>
+
+  <section id="evidence">
+    <h2>Inspect the evidence</h2>
+    <p>These small files open locally; no account is needed. The report and sample record are unchanged. The JSON excerpts retain the listed fields and values from the original records, without machine-local paths.</p>
+    <ul>
+      <li><a href="evidence/reference.txt">Reference kit report (text)</a> — the kit’s score and check summaries.</li>
+      <li><a href="evidence/result-excerpt.json">Result excerpt (JSON)</a> — measured revisions, versions, rates, clocks and verdict.</li>
+      <li><a href="evidence/sample.sha256.json">Pinned sample record (JSON)</a> — source shard, row count and checksums.</li>
+      <li><a href="evidence/output-excerpt.json">Packed-output excerpt (JSON)</a> — row and token counts, digest columns and ordered blocks from the first scored baseline launch; the same fields matched in all eight recordings.</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>

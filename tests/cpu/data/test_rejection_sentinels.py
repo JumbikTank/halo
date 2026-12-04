@@ -6,6 +6,7 @@
 import pyarrow as pa
 import pytest
 from datasets import Dataset
+from transformers import ByT5Tokenizer
 
 from halo.configs.grpo_online import OnlineGRPOScriptArguments
 from halo.data.pipeline.coordinated_map import coordinated_map_and_filter
@@ -162,23 +163,71 @@ def test_map_and_filter_survives_all_rejected_writer_batch():
         assert any(row["attention_mask"])
 
 
-def test_tokenize_dataset_text_mode_survives_all_rejected_writer_batch():
+@pytest.mark.parametrize("pack_sequences", [False, True])
+def test_tokenize_dataset_text_mode_survives_all_rejected_writer_batch(pack_sequences):
     """The same writer-batch shape through the preprocessing text path, where build_text_row_processor rejects empty
     documents."""
     dataset = Dataset.from_dict({"text": [""] * _NUM_REJECTED + ["a few real words here"] * _NUM_VALID})
-    config = PreprocessingConfig(model_name_or_path="fake/model", mode="text", max_length=16, num_proc=2)
+    config = PreprocessingConfig(
+        model_name_or_path="fake/model", mode="text", max_length=16, num_proc=2, pack_sequences=pack_sequences
+    )
 
     tokenized = tokenize_dataset(dataset, _WordTokenizer(), config)
 
     assert len(tokenized) == _NUM_VALID
     for row in tokenized.select(range(0, len(tokenized), 100)):
-        assert row["input_ids"] and all(row["attention_mask"])
+        assert row["input_ids"] == [2, 3, 4, 5, 6, 7]
+        if pack_sequences:
+            assert set(row) == {"input_ids"}
+        else:
+            assert row["attention_mask"] == [1] * len(row["input_ids"])
 
 
-def test_tokenize_dataset_all_rejected_still_fails_loud():
+@pytest.mark.parametrize("append_eos", [True, False])
+def test_text_bake_keeps_token_zero_and_document_boundaries(append_eos):
+    # A document encoding no tokens is valid only if EOS is appended. EOS 0 then has the same IDs as a rejected row.
+    tokenizer = _WordTokenizer()
+    tokenizer.eos_token_id = 0
+    dataset = Dataset.from_dict({"text": [None, "", "   ", "a", "a b c"], "keep": [True, True, False, False, False]})
+    for packed in (True, False):
+        config = PreprocessingConfig(
+            model_name_or_path="fake/model",
+            mode="text",
+            max_length=2,
+            num_proc=1,
+            pack_sequences=packed,
+            append_eos=append_eos,
+        )
+        result = tokenize_dataset(dataset, tokenizer, config)[:]
+        if append_eos:
+            expected = [[0], [2, 0], [2, 3, 4, 0] if packed else [2, 0]]
+        else:
+            expected = [[2], [2, 3, 4] if packed else [2, 3]]
+        columns = {} if packed else {"attention_mask": [[1] * len(ids) for ids in expected]}
+        assert result == {"input_ids": expected, **columns}
+
+
+def test_packed_text_filter_preserves_selected_row_order_and_repetitions():
+    tokenizer = ByT5Tokenizer(extra_ids=0)
+    a, b = tokenizer.encode("ab", add_special_tokens=False)
+    # The real <pad> text encodes to [0], just like the rejected-row sentinel.
+    dataset = Dataset.from_dict({"text": ["", "ab", "<pad>", "a", None]}).select([3, 0, 2, 1, 3, 4])
+    assert isinstance(dataset, Dataset)
+    config = PreprocessingConfig(
+        model_name_or_path="local-byt5", mode="text", max_length=8, num_proc=2, pack_sequences=True, append_eos=False
+    )
+
+    assert tokenize_dataset(dataset, tokenizer, config)[:] == {"input_ids": [[a], [0], [a, b], [a]]}
+
+
+@pytest.mark.parametrize("pack_sequences", [False, True])
+@pytest.mark.parametrize("texts", [["", "", ""], [1, None, 3]])
+def test_tokenize_dataset_all_rejected_still_fails_loud(pack_sequences, texts):
     """A split whose every row is rejected raises and does not train on nothing."""
-    dataset = Dataset.from_dict({"text": ["", "", ""]})
-    config = PreprocessingConfig(model_name_or_path="fake/model", mode="text", max_length=16, num_proc=1)
+    dataset = Dataset.from_dict({"text": texts})
+    config = PreprocessingConfig(
+        model_name_or_path="fake/model", mode="text", max_length=16, num_proc=1, pack_sequences=pack_sequences
+    )
     with pytest.raises(ValueError, match="Every example in the 'train' split was dropped"):
         tokenize_dataset(dataset, _WordTokenizer(), config)
 

@@ -1,45 +1,47 @@
-# Submission
-
-<!-- One page at most. This file says in words what submission.yaml says in fields, so keep the two in step:
-update this file in the same commit as the manifest, and state no number here that the manifest does not hold. -->
+# Faster packed raw-text preparation for Qwen3-4B
 
 ## Track
 
-- Track: <!-- for example opt-gemma or ft-gpt-oss -->
-- Model: <!-- its Hub ID, for example openai/gpt-oss-20b: the same value as extra.model in submission.yaml -->
-- Category (optimization tracks): <!-- data-processing | tokenization | sft-step-time | async-rl | weight-sync | other -->
-- Reference row (optimization tracks): <!-- the row ID, the same value as extra.reference_row in submission.yaml -->
-- Best-use tracks: <!-- modal, baseten, nebius, openrouter, firecrawl, lovable, white-circle, or none -->
-- Team lead: <!-- @github-handle -->
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Track: opt-hf
+- Model: Qwen/Qwen3-4B-Instruct-2507
+- Category (optimization tracks): data-processing
+- Reference row (optimization tracks): qwen3-4b-data-processing-cpu16
+- Best-use track: Modal
+- Team lead: @JumbikTank
+- Submission branch: `submit/opt-hf-qwen-100k` on `JumbikTank/halo`.
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Halo built a token-length mask for each raw-text document, decoded it while filtering and then discarded it before packing. We store one keep bit per document instead. Mixed selections read the Boolean column rather than token lists; a split with no rejected documents needs no identity index. Kept document order and duplicates are preserved.
+
+Best-fit decreasing (BFD) discards the suffix of a document that would fill a packed row. For compatible stock tokenizers, Halo uses [Hugging Face’s encoder without character offsets](https://github.com/huggingface/tokenizers/blob/7f1623b90b5adfb9bc327d4c3468d2f70bbce262/tokenizers/src/tokenizer/mod.rs#L1349-L1368) and its [existing early exit](https://github.com/huggingface/tokenizers/pull/1990) to return just the prefix the packer needs. EOS is kept only if it fits. Other packers, standalone tokenization and chat are not shortened. Neither the reference kit nor the packer changed.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+On the pinned 100,000-document FineWeb-Edu sample, the official kit measured **3,424.8 → 4,705.7 input documents/s (+37.40%)** against `db5cca3f2`, above its 1% noise margin. The complete launch fell from 46.9 to 39.2 s (medians). Three scored pairs and one discarded warm-up per side, same host. Across all eight launches each of the 87 ordered digest blocks matched: 22,199 packed rows and 90,590,358 tokens.
+
+[Unmodified reference report](artifacts/qwen-packed-text/f28b3c90/reference.txt) · [unmodified result JSON](artifacts/qwen-packed-text/f28b3c90/result.json) · [selected fields from all eight launches](artifacts/qwen-packed-text/f28b3c90/launch-evidence.json) · [measured revisions, checksums and omitted metadata](artifacts/qwen-packed-text/f28b3c90/evidence-checksums.json). The per-launch companion contains no raw logs or environment dump.
+
+[Writeup and evidence packaged for the static Hugging Face Space](writeup-qwen/README.md).
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
-
-## What it builds on
-
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Run on the base and candidate in the Halo 1.3.0 Hopper image with 16 CPUs. To reproduce the interleaved comparison, use `compare.py run qwen3-4b-data-processing-cpu16 --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` through Python from the candidate checkout. The kit staged the same immutable sample/tokenizer before the clocks and used fresh per-launch artifact and cache directories. A standalone launch including external downloads was not timed.
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+This is a CPU preparation result on an H100 host, not GPU training performance or a leaderboard placement. The comparison measures the changes together; it does not isolate them or establish an incremental gain over an earlier release.
+
+## Platforms used
+
+[Modal](https://modal.com/) ran both sides on one fresh host: NVIDIA H100 80GB HBM3, 16 CPU workers, 48 GiB RAM requested. The reference comparison took 441.7 seconds; posted Modal usage for the app was $0.68736769.
 
 ## Acknowledgment
 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @JumbikTank, 2026-12-01
