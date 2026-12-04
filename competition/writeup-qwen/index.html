@@ -66,7 +66,7 @@ python scripts/benchmarks/reference/compare.py report "$work/out"</code></pre>
 
   <section>
     <h2>Platforms used</h2>
-    <p>Modal ran the baseline and candidate on the same fresh machine: one NVIDIA H100 80GB HBM3, with 16 CPU workers and 48 GiB RAM requested. This row used the CPUs, not GPU training kernels. The full reference comparison took 441.7 seconds, including warm-ups. Posted Modal usage for the app was $0.68736769.</p>
+    <p>Modal ran the scored comparison on one fresh machine: NVIDIA H100 80GB HBM3, with 16 CPU workers and 48 GiB RAM requested. This row used the CPUs, not GPU training kernels. The comparison took 441.7 seconds including warm-ups, with $0.68736769 of posted usage. A separate H100 app attempted the standalone command with empty caches and used $0.83098834. Its report did not reach the client; neither cold time is verified, and the attempt contributed nothing to the score.</p>
   </section>
 
   <section>

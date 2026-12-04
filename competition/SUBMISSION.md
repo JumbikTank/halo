@@ -30,7 +30,7 @@ On the pinned 100,000-document FineWeb-Edu sample, the official kit measured **3
 python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16
 ```
 
-Run on the base and candidate in the Halo 1.3.0 Hopper image with 16 CPUs. To reproduce the interleaved comparison, use `compare.py run qwen3-4b-data-processing-cpu16 --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` through Python from the candidate checkout. The kit staged the same immutable sample/tokenizer before the clocks and used fresh per-launch artifact and cache directories. A standalone launch including external downloads was not timed.
+Run on the base and candidate in the Halo 1.3.0 Hopper image with 16 CPUs. To reproduce the interleaved comparison, use `compare.py run qwen3-4b-data-processing-cpu16 --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` through Python from the candidate checkout. The kit staged the same immutable sample/tokenizer before the clocks and used fresh per-launch artifact and cache directories. A separate attempt to time the standalone command with downloads lost its report in transit. Neither cold timing is verified.
 
 ## Limits
 
@@ -38,7 +38,7 @@ This is a CPU preparation result on an H100 host, not GPU training performance o
 
 ## Platforms used
 
-[Modal](https://modal.com/) ran both sides on one fresh host: NVIDIA H100 80GB HBM3, 16 CPU workers, 48 GiB RAM requested. The reference comparison took 441.7 seconds; posted Modal usage for the app was $0.68736769.
+[Modal](https://modal.com/) ran the scored comparison on one fresh host: NVIDIA H100 80GB HBM3, 16 CPU workers, 48 GiB RAM requested. The comparison took 441.7 seconds; posted usage was $0.68736769. The separate H100 cold-check app used $0.83098834 and contributed no measurement to that result.
 
 ## Acknowledgment
 
