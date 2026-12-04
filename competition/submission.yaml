@@ -58,7 +58,7 @@ run:
   config: "scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml"
   gpus: 1           # GPUs it needs, 1 to 8, on one node
   hardware: "H100"  # Observed on the host; this reference row runs on CPU only.
-  minutes: null     # No standalone full-command wall time could be recovered from the cold attempt.
+  minutes: 2        # Slower full command with empty caches: 111.85 s on base, rounded up.
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -132,8 +132,8 @@ partner:
     Modal supplied one fresh machine (one NVIDIA H100 80GB HBM3 observed, 16 pinned CPU workers, 48 GiB RAM requested)
     for both checkouts in whitecircle/halo:hopper-1.3.0. The reference comparison took 441.7 seconds including warm-ups.
     The data-processing row uses no GPU kernels. Posted Modal usage for this comparison was $0.68736769.
-    A separate H100 app attempted the standalone command with empty caches ($0.83098834 posted);
-    its result transfer failed, so it contributed no time or score.
+    A separate cold-check app used $0.83098834 but lost its report in transit. A fresh H100 repeat used $0.28687138:
+    the standalone command, including public downloads, took 111.85 s on base and 95.41 s on head. Neither app contributed to the throughput score.
   url: ""           # where to look at what you built, for example a demo
   video: ""
 
@@ -175,6 +175,7 @@ artifacts:
   - "competition/artifacts/qwen-packed-text/f28b3c90/reference.txt"
   - "competition/artifacts/qwen-packed-text/f28b3c90/launch-evidence.json"
   - "competition/artifacts/qwen-packed-text/f28b3c90/evidence-checksums.json"
+  - "competition/writeup-qwen/evidence/cold-reproduction.json"
 agents:
   - {name: "omp (OpenAI Codex)", model: "gpt-6.2-astra"}
 notes: >-
@@ -183,10 +184,11 @@ notes: >-
   matched at rank zero across all launches. The result and reference report are unchanged. The per-launch companion
   retains measurements and digests, not machine metadata or logs; the checksum record lists included and omitted fields.
   The submission contains the measured production files and the unmodified reference kit, without the private experiment history.
+  The independent empty-cache runs reproduced the same digest on base and release commit 5b8e06f0.
 limitations: >-
   Throughput of CPU data preparation, not GPU training speed. This joint comparison does not isolate the contributions
-  of the bitmap, column filtering, avoiding identity indices or tokenization. No verified standalone time including downloads,
-  no comparison of this version with the earlier release on the same machine, and no official score or rank.
+  of the bitmap, column filtering, avoiding identity indices or tokenization. The single cold pair checks reproducibility,
+  not a second speedup estimate. No direct comparison with the earlier release on the same machine, and no official score or rank.
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

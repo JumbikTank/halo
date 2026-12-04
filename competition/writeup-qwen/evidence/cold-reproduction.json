@@ -1,0 +1,90 @@
+{
+  "row": "qwen3-4b-data-processing-cpu16",
+  "host_gpu": "H100",
+  "command": [
+    "python",
+    "scripts/benchmarks/reference/compare.py",
+    "measure",
+    "qwen3-4b-data-processing-cpu16"
+  ],
+  "sides": {
+    "base": {
+      "commit": "db5cca3f2f529557a50dc9c76d116469dfbbdb32",
+      "wall_seconds": 111.847260709,
+      "launch_seconds": 52.0,
+      "cache_after_bytes": {
+        "hub": 15917002,
+        "reference": 1425619057
+      },
+      "empty_roots_before": [
+        "assets",
+        "datasets",
+        "halo-data",
+        "hf",
+        "home",
+        "hub",
+        "reference",
+        "tmp",
+        "xdg",
+        "xet"
+      ]
+    },
+    "head": {
+      "commit": "5b8e06f0f546c836ae31bd962f1b7073c755de6c",
+      "wall_seconds": 95.40720684899999,
+      "launch_seconds": 39.2,
+      "cache_after_bytes": {
+        "hub": 15917002,
+        "reference": 1425610985
+      },
+      "empty_roots_before": [
+        "assets",
+        "datasets",
+        "halo-data",
+        "hf",
+        "home",
+        "hub",
+        "reference",
+        "tmp",
+        "xdg",
+        "xet"
+      ]
+    }
+  },
+  "workers": 16,
+  "cpus_pinned": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15
+  ],
+  "official_launches_matched": 8,
+  "batch_digests_sha256": "67589e2129ce273b4c4fe5f8ac9929d8f921432493d29c87711ccf27cf3023ee",
+  "data_sha256": {
+    "text_sha256": "387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5",
+    "file_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf"
+  },
+  "tokenizer_sha256": "41e00eccf531cffc2e562d38bdd879d41e5044ea279af5b73c6a32aabcc8fe04",
+  "sample_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+  "digest_columns": [
+    "input_ids",
+    "seq_lengths"
+  ],
+  "kit_manifest_sha256": "fc3b76b511bc53346f37b67ebe16a6e6b27fabc897a81e9c6a2fd810cf198a42",
+  "run": {
+    "minutes": 2
+  },
+  "interpretation": "One fresh-cache command per side; wall times are not a speed comparison."
+}

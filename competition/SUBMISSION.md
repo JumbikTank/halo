@@ -30,7 +30,9 @@ On the pinned 100,000-document FineWeb-Edu sample, the official kit measured **3
 python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16
 ```
 
-Run on the base and candidate in the Halo 1.3.0 Hopper image with 16 CPUs. To reproduce the interleaved comparison, use `compare.py run qwen3-4b-data-processing-cpu16 --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` through Python from the candidate checkout. The kit staged the same immutable sample/tokenizer before the clocks and used fresh per-launch artifact and cache directories. A separate attempt to time the standalone command with downloads lost its report in transit. Neither cold timing is verified.
+On a fresh H100 host with 16 CPU workers in the Halo 1.3.0 Hopper image, the command above took **111.85 s on base and 95.41 s on the candidate**, including public downloads. Each checkout started with separate, empty caches and scratch. Both matched the eight earlier output digests. The [cold-run record](writeup-qwen/evidence/cold-reproduction.json) verifies the command from scratch; one run per side is not a speed estimate.
+
+To reproduce the scored comparison, run `python scripts/benchmarks/reference/compare.py run qwen3-4b-data-processing-cpu16 --base db5cca3f2f529557a50dc9c76d116469dfbbdb32 --repeats 3` from the candidate checkout. The kit staged the immutable sample and tokenizer before those clocks.
 
 ## Limits
 
@@ -38,7 +40,7 @@ This is a CPU preparation result on an H100 host, not GPU training performance o
 
 ## Platforms used
 
-[Modal](https://modal.com/) ran the scored comparison on one fresh host: NVIDIA H100 80GB HBM3, 16 CPU workers, 48 GiB RAM requested. The comparison took 441.7 seconds; posted usage was $0.68736769. The separate H100 cold-check app used $0.83098834 and contributed no measurement to that result.
+[Modal](https://modal.com/) ran the scored comparison on one fresh host: NVIDIA H100 80GB HBM3, 16 CPU workers, 48 GiB RAM requested; 441.7 seconds and $0.68736769 posted. The separate H100 cold checks used $0.83098834 for the first attempt (report lost) and $0.28687138 for the verified repeat. Neither is part of the reported throughput gain.
 
 ## Acknowledgment
 

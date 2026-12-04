@@ -61,17 +61,18 @@ python scripts/benchmarks/reference/compare.py run \
 python scripts/benchmarks/reference/compare.py report "$work/out"</code></pre>
     <p>For a single measurement, run this same command in the baseline or candidate checkout:</p>
     <pre><code>python scripts/benchmarks/reference/compare.py measure qwen3-4b-data-processing-cpu16</code></pre>
+    <p>With separate empty download caches and scratch directories, the full command took <strong>111.85 s on the baseline and 95.41 s on the candidate</strong>. Both produced the same output digest as all eight earlier launches. These times include public downloads; one run per side checks reproducibility, not the size of the speedup.</p>
     <p>Config: <code>scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml</code>; text input, appended EOS, BFD packing, maximum length 4,096 tokens and 16 map workers. The run used Python 3.12.3, Transformers 5.24.1, tokenizers 0.23.1, datasets 5.0.1 and PyArrow 24.0.0.</p>
   </section>
 
   <section>
     <h2>Platforms used</h2>
-    <p>Modal ran the scored comparison on one fresh machine: NVIDIA H100 80GB HBM3, with 16 CPU workers and 48 GiB RAM requested. This row used the CPUs, not GPU training kernels. The comparison took 441.7 seconds including warm-ups, with $0.68736769 of posted usage. A separate H100 app attempted the standalone command with empty caches and used $0.83098834. Its report did not reach the client; neither cold time is verified, and the attempt contributed nothing to the score.</p>
+    <p>Modal ran the scored comparison on one fresh machine: NVIDIA H100 80GB HBM3, with 16 CPU workers and 48 GiB RAM requested. This row used the CPUs, not GPU training kernels. The comparison took 441.7 seconds including warm-ups, with $0.68736769 of posted usage. A separate H100 cold-check app used $0.83098834 but lost its report in transit. The successful repeat on one fresh H100 used $0.28687138. Neither cold check contributed to the score.</p>
   </section>
 
   <section>
     <h2>What the result does not show</h2>
-    <p>The sample and tokenizer were staged and read before each preparation clock. Each launch had fresh output and application-cache directories. This does not establish a cold operating-system page cache, a change in physical disk I/O or performance with downloads included.</p>
+    <p>In the scored comparison, the sample and tokenizer were staged before each preparation clock; each launch had fresh output and application-cache directories. The separate cold check used empty download caches on both sides. Neither experiment establishes a cold operating-system page cache or measures physical disk I/O.</p>
     <p>The two changes were measured together. This comparison neither assigns either change a share of the gain nor measures an incremental improvement over earlier candidates. One CPU preparation row on one host is not a measure of GPU training speed, other models or datasets, or a leaderboard placement.</p>
   </section>
 
@@ -92,6 +93,7 @@ python scripts/benchmarks/reference/compare.py report "$work/out"</code></pre>
       <li><a href="evidence/result-excerpt.json">Result excerpt (JSON)</a> — measured revisions, versions, rates, clocks and verdict.</li>
       <li><a href="evidence/sample.sha256.json">Pinned sample record (JSON)</a> — source shard, row count and checksums.</li>
       <li><a href="evidence/output-excerpt.json">Packed-output excerpt (JSON)</a> — row and token counts, digest columns and ordered blocks from the first scored baseline launch; the same fields matched in all eight recordings.</li>
+      <li><a href="evidence/cold-reproduction.json">Standalone cold-run record (JSON)</a> — full command times, empty caches and matching input and output checksums.</li>
     </ul>
   </section>
 </main>
