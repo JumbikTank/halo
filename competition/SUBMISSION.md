@@ -22,7 +22,7 @@ On the pinned 100,000-document FineWeb-Edu sample, the official kit measured **3
 
 [Unmodified reference report](artifacts/qwen-packed-text/f28b3c90/reference.txt) · [unmodified result JSON](artifacts/qwen-packed-text/f28b3c90/result.json) · [selected fields from all eight launches](artifacts/qwen-packed-text/f28b3c90/launch-evidence.json) · [measured revisions, checksums and omitted metadata](artifacts/qwen-packed-text/f28b3c90/evidence-checksums.json). The per-launch companion contains no raw logs or environment dump.
 
-[Writeup and evidence packaged for the static Hugging Face Space](writeup-qwen/README.md).
+[Public writeup on Hugging Face Spaces](https://huggingface.co/spaces/RealPepin/halo-qwen-packed-text) · [Space source and evidence](writeup-qwen/README.md).
 
 ## How to reproduce
 
