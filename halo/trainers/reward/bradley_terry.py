@@ -17,9 +17,11 @@ from functools import partial
 
 import torch
 import torch.nn.functional as F
+from accelerate.utils import is_peft_model
 from datasets import IterableDataset
 from transformers import ProcessorMixin
 from trl import RewardTrainer
+from trl.trainer.reward_trainer import DataCollatorForPreference
 
 from halo.data.collators.vlm_preference import DataCollatorForVLMPreference
 from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
@@ -31,6 +33,7 @@ from halo.data.pipeline.preferences import (
     vlm_preference_features,
 )
 from halo.data.pipeline.rejected_rows import report_rejected_rows
+from halo.distributed.expert_parallel.families.gemma4 import gemma4_reward_attention
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.runtime.consensus import agree_probe_across_ranks
 from halo.runtime.ranks import is_global_main_process
@@ -101,6 +104,29 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
         if self._is_vlm:
             self.processing_class = self._processor
         self._configure_distributed_modes()
+        pc = self.parallelism_config
+        config = getattr(self.model, "config", None)
+        self._prune_gemma_padding = (
+            not self._is_vlm
+            and type(self.data_collator) is DataCollatorForPreference
+            and getattr(config, "model_type", None) in ("gemma4", "gemma4_text")
+            and self.args.bf16
+            and not self.args.gradient_checkpointing
+            and not is_peft_model(self.model)
+            and pc.ep_size > 1
+            and pc.use_grouped_gemm
+            and not pc.lowp.enabled
+            and not (pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode)
+            and self._moe_balancing == "none"
+        )
+        if self._prune_gemma_padding:
+            logger.info("Gemma Reward: excluding padding-only routes before expert dispatch")
+
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        if self._prune_gemma_padding and model.training:
+            with gemma4_reward_attention(inputs["attention_mask"]):
+                return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
+        return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
 
     def _prepare_dataset(self, dataset, processing_class, args, dataset_name: str):
         """COLLECTIVE. A text split goes to TRL's preparation with its reply columns typed by
