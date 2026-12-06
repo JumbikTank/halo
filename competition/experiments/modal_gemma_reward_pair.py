@@ -1,7 +1,6 @@
-"""One private, same-node Gemma Reward reference pair, not a submission result."""
+"""Private three-pair reference validation of the Gemma Reward expert-padding change."""
 
 import json
-import math
 import os
 import shutil
 import subprocess
@@ -9,6 +8,7 @@ import sys
 import time
 from importlib import import_module
 from pathlib import Path
+from unittest.mock import patch
 
 import modal
 
@@ -16,7 +16,7 @@ BASE = "4a6c0a60420262c1da8de11b32277a0d1bc1581b"
 MODEL = "google/gemma-4-26B-A4B-it"
 MODEL_REVISION = "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
 ROW = "gemma4-26b-a4b-reward-ep8"
-POINT = "4096x4"
+REPEATS = 3
 RENDEZVOUS = ("--rdzv-backend=c10d", "--rdzv-endpoint=127.0.0.1:0", "--local-addr=127.0.0.1", "--max-restarts=0")
 FILES = ("halo/trainers/reward/bradley_terry.py", "halo/distributed/expert_parallel/families/gemma4.py")
 ENABLED = "Gemma Reward: excluding padding-only routes before expert dispatch"
@@ -26,7 +26,7 @@ if modal.is_local():
     root = Path(__file__).resolve().parents[2]
     for name in FILES:
         image = image.add_local_file(root / name, str(PATCH / name))
-app = modal.App("halo-gemma-reward-private-reference-pair")
+app = modal.App("halo-gemma-reward-private-reference")
 
 
 def log_line(message: str) -> None:
@@ -34,67 +34,37 @@ def log_line(message: str) -> None:
     sys.stdout.flush()
 
 
-def measure(repo: Path, scratch: Path, side: str, reference, row, point, digests) -> dict:
+def run_reference(repo: Path, scratch: Path, out: Path) -> int:
+    sys.path.insert(0, str(repo))
+    reference = import_module("scripts.benchmarks.reference.compare")
     launching = import_module("scripts.benchmarks.reference.launching")
-    yaml = import_module("yaml")
-    out = scratch / side
-    out.mkdir()
-    settings = launching.launch_env(scratch, row, point, row["steps"], out)
-    template = (repo / row["config"]).read_text()
-    config = out / "config.yaml"
-    config.write_text(launching.render_config(template, settings))
-    command = [
-        sys.executable, "-m", "torch.distributed.run", f"--nproc-per-node={row['nproc']}", *RENDEZVOUS,
-        "scripts/benchmarks/reference/recording.py", row["script"], str(config),
-        *launching.launch_overrides(row, yaml.safe_load(template)),
-    ]
-    env = {**os.environ, **row.get("env", {}), **settings, "HF_DATASETS_CACHE": str(out / "datasets-cache")}
-    log_path = out / "launch.log"
-    start = time.monotonic()
-    log_line(f"Starting {side}: {ROW} {POINT} using Torchrun loopback rendezvous")
-    try:
-        with log_path.open("wb") as stream:
-            subprocess.run(command, check=True, cwd=repo, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=440)
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
-        log_line(launching.log_tail(log_path))
-        raise
-    seconds = time.monotonic() - start
-    recording = json.loads(Path(settings["REF_OUT"]).read_text())
-    kit = {name: reference.entry_sha256(repo / name) for name in [*reference.kit_files(repo), row["config"]]}
-    data = reference.build_measurement(row, point, recording, seconds, digests, kit)
-    if (ENABLED in log_path.read_text(errors="replace")) != (side == "candidate"):
-        raise RuntimeError(f"{side}: unexpected Gemma padding-pruning activation")
-    if recording["num_steps"] != row["steps"] or recording["world_size"] != row["nproc"]:
-        raise RuntimeError(f"{side} did not complete the full reference workload")
-    keys = ("measured_from_step", "step_times_s", "losses", "grad_norms", "stepped_parameters", "parameter_steps")
-    log_line(f"{side} completed: {data['rate']} {data['unit']}")
-    return data | {k: recording[k] for k in keys}
+    row = reference._require_row(ROW)
+    lengths = [point.seq for point in reference.resolve_row_points(row)]
+    reference.ensure_data(scratch, row, lengths, repo)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    for name in FILES:
+        shutil.copyfile(PATCH / name, repo / name)
+    original_launch_command = launching.launch_command
 
+    def launch_loopback(row, tree, config, overrides=()):
+        command = original_launch_command(row, tree, config, overrides)
+        if row["id"] != ROW or command[4:6] != ["--master_addr=127.0.0.1", "--master_port=0"]:
+            raise RuntimeError(f"Unexpected Gemma reference launcher: {command}")
+        return [*command[:4], *RENDEZVOUS, *command[6:]]
 
-def compare(base: dict, candidate: dict) -> dict:
-    for key in ("batch_digests_sha256", "data_sha256", "kit", "row", "point", "world_size", "gpu_name", "unit"):
-        if base[key] != candidate[key]:
-            raise RuntimeError(f"Unmatched reference pair: {key}")
-    for key in ("stepped_parameters", "parameter_steps"):
-        if base[key] != candidate[key]:
-            raise RuntimeError(f"Stock and candidate have different per-rank optimizer participation: {key}")
-    for arm in (base, candidate):
-        if not (math.isfinite(arm["rate"]) and arm["rate"] > 0):
-            raise RuntimeError("Missing finite throughput")
-        if not (math.isfinite(arm["step1_loss"]) and math.isfinite(arm["last_loss"])):
-            raise RuntimeError("Non-finite reward loss")
-    first = abs(base["step1_loss"] - candidate["step1_loss"])
-    last = abs(base["last_loss"] - candidate["last_loss"])
-    # A screening guard, not a judge result: one pair has no repeat-to-repeat noise estimate.
-    if first > max(0.001, 0.01 * abs(base["step1_loss"])) or last > max(0.01, 0.05 * abs(base["last_loss"])):
-        raise RuntimeError(f"Reward loss changed outside the diagnostic band: first {first}, last {last}")
-    return {"stock": base, "candidate": candidate, "throughput_ratio": candidate["rate"] / base["rate"],
-            "loss_abs_delta": {"first": first, "last": last}, "one_pair_only": True}
+    # Same launch adapter on base and head. The public runner, inputs, timing and checks are unchanged on disk.
+    with patch.object(launching, "free_port", return_value=0), patch.object(
+        launching, "launch_command", launch_loopback
+    ):
+        return reference.main([
+            "run", ROW, "--base", BASE, "--root", str(scratch), "--out", str(out),
+            "--repeats", str(REPEATS), "--timeout", "440",
+        ])
 
 
 @app.function(image=image, gpu="B300:8", cpu=16, memory=131072,
-              timeout=1080, startup_timeout=25, retries=0, max_containers=1, scaledown_window=2)
-def compare_full_step() -> None:
+              timeout=2520, startup_timeout=480, retries=0, max_containers=1, scaledown_window=2)
+def compare_full_step() -> dict:
     torch = import_module("torch")
     snapshot_download = import_module("huggingface_hub").snapshot_download
 
@@ -102,36 +72,48 @@ def compare_full_step() -> None:
         raise RuntimeError("Expected one eight-B300 allocation")
     log_line(f"Allocated 8 × {torch.cuda.get_device_name(0)}")
     start = time.monotonic()
-    scratch = Path("/tmp/halo-gemma-pair")
+    scratch = Path("/tmp/halo-gemma-reference")
     scratch.mkdir()
     os.environ["HF_HOME"] = str(scratch / "hf")
     os.environ["HALO_DATA_ROOT"] = str(scratch)
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     os.environ["EP_DISABLE_GIN"] = "1"
-    tarball = scratch / "public-source.tar.gz"
-    subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--max-time", "45",
-                    "--output", str(tarball), f"https://codeload.github.com/whitecircle/halo/tar.gz/{BASE}"],
-                   check=True, timeout=50)
-    shutil.unpack_archive(tarball, scratch, filter="data")
-    repo = scratch / f"halo-{BASE}"
+    repo = scratch / "halo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "--quiet"], cwd=repo, check=True, timeout=10)
+    subprocess.run(["git", "fetch", "--quiet", "--depth=1", "https://github.com/whitecircle/halo.git", BASE],
+                   cwd=repo, check=True, timeout=70)
+    subprocess.run(["git", "checkout", "--quiet", "--detach", BASE], cwd=repo, check=True, timeout=15)
     os.environ["PYTHONPATH"] = str(repo)
     os.environ["NCCL_SOCKET_IFNAME"] = "lo"
-    sys.path.insert(0, str(repo))
-    reference = import_module("scripts.benchmarks.reference.compare")
-    row = reference._require_row(ROW)
-    point = reference.resolve_measure_point(row, POINT)
+    os.chdir(repo)
     log_line("Prefetching the pinned public model once for both arms")
     snapshot_download(MODEL, revision=MODEL_REVISION, token=False, cache_dir=scratch / "hf" / "hub")
-    digests = reference.ensure_data(scratch, row, [point.seq], repo)
-    os.environ["HF_HUB_OFFLINE"] = "1"
-    stock = measure(repo, scratch, "stock", reference, row, point, digests)
-    for name in FILES:
-        shutil.copyfile(PATCH / name, repo / name)
-    candidate = measure(repo, scratch, "candidate", reference, row, point, digests)
-    result = compare(stock, candidate) | {"provider_wall_s": time.monotonic() - start, "base": BASE}
-    log_line("GEMMA_PRIVATE_PAIR " + json.dumps(result, separators=(",", ":")))
+    out = scratch / "result"
+    status = run_reference(repo, scratch, out)
+    result = json.loads((out / "result.json").read_text())
+    launching = import_module("scripts.benchmarks.reference.launching")
+    traces = {}
+    for path in sorted(out.glob(f"*/[bh]*/{launching.RECORDING_RESULT}")):
+        relative = str(path.parent.relative_to(out))
+        side = path.parent.name.partition("-")[0]
+        recording = json.loads(path.read_text())
+        enabled = ENABLED in path.with_name("launch.log").read_text(errors="replace")
+        if enabled != (side == "head"):
+            raise RuntimeError(f"{relative}: unexpected Gemma padding-pruning activation")
+        if recording["num_steps"] != result["steps"] or recording["world_size"] != 8:
+            raise RuntimeError(f"{relative}: incomplete reference workload")
+        keys = ("losses", "grad_norms", "step_times_s", "parameter_steps", "stepped_parameters")
+        traces[relative] = {key: recording[key] for key in keys}
+    log_line(f"Reference result: pass={result['verdict']['pass']}, recorded arms={len(traces)}")
+    return {
+        "reference": result, "traces": traces, "status": status, "provider_wall_s": time.monotonic() - start,
+        "launcher": "public compare.py run, only rendezvous swapped for single-node Modal compatibility",
+        "checkout": "pinned public base with exactly two private candidate files overlaid",
+    }
 
 
 @app.local_entrypoint()
-def main() -> None:
-    compare_full_step.remote()
+def main(receipt: str) -> None:
+    result = compare_full_step.remote()
+    Path(receipt).write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
