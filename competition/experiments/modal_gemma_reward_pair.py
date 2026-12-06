@@ -17,6 +17,7 @@ MODEL = "google/gemma-4-26B-A4B-it"
 MODEL_REVISION = "4d7ae4984b7db7de8f8457170b3f1a419ee76d52"
 ROW = "gemma4-26b-a4b-reward-ep8"
 POINT = "4096x4"
+RENDEZVOUS = ("--rdzv-backend=c10d", "--rdzv-endpoint=127.0.0.1:0", "--local-addr=127.0.0.1", "--max-restarts=0")
 FILES = ("halo/trainers/reward/bradley_terry.py", "halo/distributed/expert_parallel/families/gemma4.py")
 ENABLED = "Gemma Reward: excluding padding-only routes before expert dispatch"
 PATCH = Path("/opt/gemma-reward-candidate")
@@ -33,27 +34,50 @@ def log_line(message: str) -> None:
     sys.stdout.flush()
 
 
-def measure(repo: Path, scratch: Path, side: str) -> dict:
+def measure(repo: Path, scratch: Path, side: str, reference, row, point, digests) -> dict:
+    launching = import_module("scripts.benchmarks.reference.launching")
+    yaml = import_module("yaml")
     out = scratch / side
+    out.mkdir()
+    settings = launching.launch_env(scratch, row, point, row["steps"], out)
+    template = (repo / row["config"]).read_text()
+    config = out / "config.yaml"
+    config.write_text(launching.render_config(template, settings))
     command = [
-        sys.executable, "scripts/benchmarks/reference/compare.py", "measure", ROW,
-        "--point", POINT, "--root", str(scratch), "--out", str(out), "--timeout", "440",
+        sys.executable, "-m", "torch.distributed.run", f"--nproc-per-node={row['nproc']}", *RENDEZVOUS,
+        "scripts/benchmarks/reference/recording.py", row["script"], str(config),
+        *launching.launch_overrides(row, yaml.safe_load(template)),
     ]
-    subprocess.run(command, check=True, cwd=repo, timeout=455)
-    data = json.loads((out / "measure.json").read_text())
-    log = (out / "launch.log").read_text(errors="replace")
-    if (ENABLED in log) != (side == "candidate"):
+    env = {**os.environ, **row.get("env", {}), **settings, "HF_DATASETS_CACHE": str(out / "datasets-cache")}
+    log_path = out / "launch.log"
+    start = time.monotonic()
+    log_line(f"Starting {side}: {ROW} {POINT} using Torchrun loopback rendezvous")
+    try:
+        with log_path.open("wb") as stream:
+            subprocess.run(command, check=True, cwd=repo, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=440)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        log_line(launching.log_tail(log_path))
+        raise
+    seconds = time.monotonic() - start
+    recording = json.loads(Path(settings["REF_OUT"]).read_text())
+    kit = {name: reference.entry_sha256(repo / name) for name in [*reference.kit_files(repo), row["config"]]}
+    data = reference.build_measurement(row, point, recording, seconds, digests, kit)
+    if (ENABLED in log_path.read_text(errors="replace")) != (side == "candidate"):
         raise RuntimeError(f"{side}: unexpected Gemma padding-pruning activation")
-    if data["last_step"] != 100 or data["world_size"] != 8:
-        raise RuntimeError(f"{side} did not complete the real reference workload")
+    if recording["num_steps"] != row["steps"] or recording["world_size"] != row["nproc"]:
+        raise RuntimeError(f"{side} did not complete the full reference workload")
+    keys = ("measured_from_step", "step_times_s", "losses", "grad_norms", "stepped_parameters", "parameter_steps")
     log_line(f"{side} completed: {data['rate']} {data['unit']}")
-    return data
+    return data | {k: recording[k] for k in keys}
 
 
 def compare(base: dict, candidate: dict) -> dict:
     for key in ("batch_digests_sha256", "data_sha256", "kit", "row", "point", "world_size", "gpu_name", "unit"):
         if base[key] != candidate[key]:
             raise RuntimeError(f"Unmatched reference pair: {key}")
+    for key in ("stepped_parameters", "parameter_steps"):
+        if base[key] != candidate[key]:
+            raise RuntimeError(f"Stock and candidate have different per-rank optimizer participation: {key}")
     for arm in (base, candidate):
         if not (math.isfinite(arm["rate"]) and arm["rate"] > 0):
             raise RuntimeError("Missing finite throughput")
@@ -69,7 +93,7 @@ def compare(base: dict, candidate: dict) -> dict:
 
 
 @app.function(image=image, gpu="B300:8", cpu=16, memory=131072,
-              timeout=960, startup_timeout=25, retries=0, max_containers=1, scaledown_window=2)
+              timeout=1080, startup_timeout=25, retries=0, max_containers=1, scaledown_window=2)
 def compare_full_step() -> None:
     torch = import_module("torch")
     snapshot_download = import_module("huggingface_hub").snapshot_download
@@ -91,12 +115,19 @@ def compare_full_step() -> None:
     shutil.unpack_archive(tarball, scratch, filter="data")
     repo = scratch / f"halo-{BASE}"
     os.environ["PYTHONPATH"] = str(repo)
+    os.environ["NCCL_SOCKET_IFNAME"] = "lo"
+    sys.path.insert(0, str(repo))
+    reference = import_module("scripts.benchmarks.reference.compare")
+    row = reference._require_row(ROW)
+    point = reference.resolve_measure_point(row, POINT)
     log_line("Prefetching the pinned public model once for both arms")
     snapshot_download(MODEL, revision=MODEL_REVISION, token=False, cache_dir=scratch / "hf" / "hub")
-    stock = measure(repo, scratch, "stock")
+    digests = reference.ensure_data(scratch, row, [point.seq], repo)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    stock = measure(repo, scratch, "stock", reference, row, point, digests)
     for name in FILES:
         shutil.copyfile(PATCH / name, repo / name)
-    candidate = measure(repo, scratch, "candidate")
+    candidate = measure(repo, scratch, "candidate", reference, row, point, digests)
     result = compare(stock, candidate) | {"provider_wall_s": time.monotonic() - start, "base": BASE}
     log_line("GEMMA_PRIVATE_PAIR " + json.dumps(result, separators=(",", ":")))
 
