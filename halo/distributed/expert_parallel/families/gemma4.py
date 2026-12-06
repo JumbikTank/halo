@@ -17,7 +17,9 @@ _REWARD_ATTENDED: ContextVar[torch.Tensor | None] = ContextVar("gemma4_reward_at
 @contextmanager
 def gemma4_reward_attention(attention_mask: torch.Tensor):
     """Scope the right-padded, row-major BT batch to its synchronous Gemma forward."""
-    token = _REWARD_ATTENDED.set(attention_mask.reshape(-1).bool())
+    attended = attention_mask.bool()
+    # The score head can pool column zero of a completely masked row; leave such rows untouched.
+    token = _REWARD_ATTENDED.set((attended | ~attended[:, :1]).reshape(-1))
     try:
         yield
     finally:

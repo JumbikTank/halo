@@ -101,6 +101,7 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
             kwargs["processing_class"] = resolve_tokenizer(processing_class)
         kwargs = self._init_distributed_config(kwargs, ctor_args=args, ctor_positions=self.CTOR_POSITIONS)
         super().__init__(*args, **kwargs)
+        checkpointing_requested = self.args.gradient_checkpointing
         if self._is_vlm:
             self.processing_class = self._processor
         self._configure_distributed_modes()
@@ -111,7 +112,8 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
             and type(self.data_collator) is DataCollatorForPreference
             and getattr(config, "model_type", None) in ("gemma4", "gemma4_text")
             and self.args.bf16
-            and not self.args.gradient_checkpointing
+            and not checkpointing_requested
+            and not getattr(self.model, "is_gradient_checkpointing", False)
             and not is_peft_model(self.model)
             and pc.ep_size > 1
             and pc.use_grouped_gemm

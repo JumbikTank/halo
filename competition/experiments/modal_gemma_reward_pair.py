@@ -19,11 +19,12 @@ ROW = "gemma4-26b-a4b-reward-ep8"
 POINT = "4096x4"
 FILES = ("halo/trainers/reward/bradley_terry.py", "halo/distributed/expert_parallel/families/gemma4.py")
 ENABLED = "Gemma Reward: excluding padding-only routes before expert dispatch"
-ROOT = Path(__file__).resolve().parents[2]
 PATCH = Path("/opt/gemma-reward-candidate")
 image = modal.Image.from_registry("public.ecr.aws/whitecircle/halo:blackwell-1.3.0").entrypoint([])
-for name in FILES:
-    image = image.add_local_file(ROOT / name, str(PATCH / name))
+if modal.is_local():
+    root = Path(__file__).resolve().parents[2]
+    for name in FILES:
+        image = image.add_local_file(root / name, str(PATCH / name))
 app = modal.App("halo-gemma-reward-private-reference-pair")
 
 
@@ -68,7 +69,7 @@ def compare(base: dict, candidate: dict) -> dict:
 
 
 @app.function(image=image, gpu="B300:8", cpu=16, memory=131072,
-              timeout=1080, startup_timeout=30, retries=0, max_containers=1, scaledown_window=2)
+              timeout=960, startup_timeout=25, retries=0, max_containers=1, scaledown_window=2)
 def compare_full_step() -> None:
     torch = import_module("torch")
     snapshot_download = import_module("huggingface_hub").snapshot_download
