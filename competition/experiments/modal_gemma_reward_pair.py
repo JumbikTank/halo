@@ -63,7 +63,7 @@ def run_reference(repo: Path, scratch: Path, out: Path) -> int:
 
 
 @app.function(image=image, gpu="B300:8", cpu=16, memory=131072,
-              timeout=2520, startup_timeout=480, retries=0, max_containers=1, scaledown_window=2)
+              timeout=3600, startup_timeout=480, retries=0, max_containers=1, scaledown_window=2)
 def compare_full_step() -> dict:
     torch = import_module("torch")
     snapshot_download = import_module("huggingface_hub").snapshot_download
