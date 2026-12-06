@@ -67,7 +67,7 @@ def compare(base: dict, candidate: dict) -> dict:
             "loss_abs_delta": {"first": first, "last": last}, "one_pair_only": True}
 
 
-@app.function(image=image, gpu="B300:8", cpu=16, memory=131072, ephemeral_disk=102400,
+@app.function(image=image, gpu="B300:8", cpu=16, memory=131072,
               timeout=1080, startup_timeout=30, retries=0, max_containers=1, scaledown_window=2)
 def compare_full_step() -> None:
     torch = import_module("torch")
