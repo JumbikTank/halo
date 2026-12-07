@@ -110,7 +110,9 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
         self._prune_gemma_padding = (
             not self._is_vlm
             and type(self.data_collator) is DataCollatorForPreference
-            and getattr(config, "model_type", None) in ("gemma4", "gemma4_text")
+            and config is not None
+            and config.model_type in ("gemma4", "gemma4_text")
+            and self.data_collator.pad_token_id == config.get_text_config().pad_token_id
             and self.args.bf16
             and not checkpointing_requested
             and not getattr(self.model, "is_gradient_checkpointing", False)
