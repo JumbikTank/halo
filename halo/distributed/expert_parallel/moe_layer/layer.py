@@ -307,7 +307,13 @@ class EPMoELayerBase(
         return routed + shared_fn()
 
     def _dispatch_compute_combine(
-        self, flat: torch.Tensor, experts: torch.Tensor, weights: torch.Tensor, input_dtype: torch.dtype
+        self,
+        flat: torch.Tensor,
+        experts: torch.Tensor,
+        weights: torch.Tensor,
+        input_dtype: torch.dtype,
+        *,
+        suppress_tokens: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Dispatch -> expert compute -> combine, with the expert-TP sum in token space outside that span:
         inside it, the strided ETP all-reduce couples DeepEP dispatch groups and times out their barrier."""
@@ -320,6 +326,12 @@ class EPMoELayerBase(
         if self._capture_routing:
             # Capture the global expert ids before dispatch localizes them; int16 (num_experts < 32768).
             self._captured_routing_chunks.append(experts.detach().to(torch.int16))
+
+        if suppress_tokens is not None:
+            # Keep logical expert IDs for load accounting and replay capture; mask only the transport.
+            suppressed = suppress_tokens[:, None]
+            experts = experts.masked_fill(suppressed, -1)
+            weights = weights.masked_fill(suppressed, 0)
 
         if self.expert_tp_size > 1:
             # Both operands need the ETP backward sum; without either, the router and everything

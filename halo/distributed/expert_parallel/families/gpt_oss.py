@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import NamedTuple
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -12,6 +16,31 @@ from halo.kernels.moe_permute import MoEExpertBiasGather
 from halo.models.moe.balancing import BALANCING_BIASES_ATTR
 from halo.models.moe.expert_layout import split_interleaved_gate_up
 from halo.models.moe.family_specs import GPT_OSS
+
+
+class _PaddingRoutes(NamedTuple):
+    skip: torch.Tensor
+    padded: torch.Tensor
+    representative: torch.Tensor
+
+
+_reward_padding: ContextVar[_PaddingRoutes | None] = ContextVar("gpt_oss_reward_padding", default=None)
+
+
+@contextmanager
+def gpt_oss_reward_padding(attention_mask: torch.Tensor):
+    """Reuse one padded row's expert result without dropping padding from the native bias counts."""
+    # Preserve all positions in an empty row, whose classifier can pool column zero.
+    attended = attention_mask.bool()
+    padded = (~attended & attended[:, :1]).reshape(-1)
+    representative = padded.to(torch.int32).argmax().reshape(1)
+    # With no pad, all rows remain active; no device-to-host shape sync is needed.
+    skip = padded & (torch.arange(padded.numel(), device=padded.device) != representative)
+    token = _reward_padding.set(_PaddingRoutes(skip, padded, representative))
+    try:
+        yield
+    finally:
+        _reward_padding.reset(token)
 
 
 class EPGptOssMoELayer(EPMoELayerBase):
@@ -115,7 +144,15 @@ class EPGptOssMoELayer(EPMoELayerBase):
                 logits, weights, experts = router_out
                 experts, weights = self._replay_router_choice(logits, experts.long(), weights.float())
 
-        result = self._dispatch_compute_combine(flat, experts, weights, input_dtype)
+        padding = _reward_padding.get()
+        if padding is None:
+            result = self._dispatch_compute_combine(flat, experts, weights, input_dtype)
+        else:
+            if padding.skip.numel() != flat.size(0) or bias is None:
+                raise RuntimeError("GPT-OSS Reward padding requires the full row-major batch and native router bias")
+            result = self._dispatch_compute_combine(flat, experts, weights, input_dtype, suppress_tokens=padding.skip)
+            # Preserve the padded hidden state for the next layer's original routing histogram.
+            result = torch.where(padding.padded[:, None], result.index_select(0, padding.representative), result)
         return result.view(B, S, H), logits.to(input_dtype)
 
     def _expert_forward(self, idx: int, x: torch.Tensor) -> torch.Tensor:

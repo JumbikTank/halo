@@ -17,9 +17,11 @@ from functools import partial
 
 import torch
 import torch.nn.functional as F
+from accelerate.utils import is_peft_model
 from datasets import IterableDataset
 from transformers import ProcessorMixin
 from trl import RewardTrainer
+from trl.trainer.reward_trainer import DataCollatorForPreference
 
 from halo.data.collators.vlm_preference import DataCollatorForVLMPreference
 from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_map, resolve_map_num_proc
@@ -31,6 +33,7 @@ from halo.data.pipeline.preferences import (
     vlm_preference_features,
 )
 from halo.data.pipeline.rejected_rows import report_rejected_rows
+from halo.distributed.expert_parallel.families.gpt_oss import gpt_oss_reward_padding
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
 from halo.runtime.consensus import agree_probe_across_ranks
 from halo.runtime.ranks import is_global_main_process
@@ -98,9 +101,35 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
             kwargs["processing_class"] = resolve_tokenizer(processing_class)
         kwargs = self._init_distributed_config(kwargs, ctor_args=args, ctor_positions=self.CTOR_POSITIONS)
         super().__init__(*args, **kwargs)
+        checkpointing_requested = self.args.gradient_checkpointing
         if self._is_vlm:
             self.processing_class = self._processor
         self._configure_distributed_modes()
+        pc = self.parallelism_config
+        config = getattr(self.model, "config", None)
+        self._compact_gpt_oss_padding = (
+            not self._is_vlm
+            and type(self.data_collator) is DataCollatorForPreference
+            and getattr(config, "model_type", None) == "gpt_oss"
+            and getattr(config, "_attn_implementation", None) == "flash_attention_4"
+            and self.args.bf16
+            and not checkpointing_requested
+            and not getattr(self.model, "is_gradient_checkpointing", False)
+            and not is_peft_model(self.model)
+            and pc.ep_size > 1
+            and pc.use_grouped_gemm
+            and not pc.lowp.enabled
+            and not (pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode)
+            and self._moe_balancing == "bias_update"
+        )
+        if self._compact_gpt_oss_padding and is_global_main_process():
+            logger.info("GPT-OSS Reward: reusing one expert output for identical padding")
+
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        if self._compact_gpt_oss_padding and model.training:
+            with gpt_oss_reward_padding(inputs["attention_mask"]):
+                return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
+        return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
 
     def _prepare_dataset(self, dataset, processing_class, args, dataset_name: str):
         """COLLECTIVE. A text split goes to TRL's preparation with its reply columns typed by
