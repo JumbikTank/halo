@@ -15,17 +15,16 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-<!-- Three to six sentences: what you changed, where in Halo, and why it is better. -->
+Padded tokens in a text-only Reward batch do not contribute to its Bradley-Terry score, but Halo still sent them to experts. The change masks those routes before expert dispatch. Where padding was the only work a sender gave an expert bank, one original route stays so the bank still receives its zero-gradient optimizer update.
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, the median rose from 4,573.8 to 5,370.5 attended tokens/s/GPU (+17.42%). Peak allocated memory fell from 197.3 to 161.2 GiB per GPU. All three interleaved pairs used 100 steps and seed 42. The stock kit passed all checks on every repeat, and its optimizer-participation records matched.
 
 ## How to reproduce
 
 ```bash
-# the one command from run.command in submission.yaml
+python scripts/benchmarks/reference/compare.py measure gemma4-26b-a4b-reward-ep8 --point 4096x4
 ```
 
 <!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
@@ -36,7 +35,7 @@ count, model, sequence length, batch size, seed, repeats. Then one line per meas
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+The path is enabled only for the stock text Reward collator with BF16 grouped expert parallelism, no router balancing and no gradient checkpointing. This measures throughput and memory, not held-out reward accuracy. The loss trajectories are not bit-identical.
 
 ## Acknowledgment
 
