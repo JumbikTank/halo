@@ -111,7 +111,9 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
         self._compact_gpt_oss_padding = (
             not self._is_vlm
             and type(self.data_collator) is DataCollatorForPreference
-            and getattr(config, "model_type", None) == "gpt_oss"
+            and config is not None
+            and config.model_type == "gpt_oss"
+            and self.data_collator.pad_token_id == config.get_text_config().pad_token_id
             and getattr(config, "_attn_implementation", None) == "flash_attention_4"
             and self.args.bf16
             and not checkpointing_requested
