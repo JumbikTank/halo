@@ -19,8 +19,7 @@ On the text-only GPT-OSS Reward path, FA4 returns zero attention output for mask
 
 ## Result
 
-<!-- The headline number without and with your change, the unit, and the conditions that fix it: GPU type and
-count, model, sequence length, batch size, seed, repeats. Then one line per measured point, slowdowns included. -->
+At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 9,249.9 to 16,523.7 attended tokens/s/GPU (+78.64%). Peak allocated memory fell from 104.2 to 65.9 GiB per GPU. All three interleaved pairs used 100 steps and seed 42. Every reference check passed and optimizer-participation records matched.
 
 ## How to reproduce
 
@@ -36,7 +35,7 @@ python scripts/benchmarks/reference/compare.py measure gpt-oss-20b-reward-ep8 --
 
 ## Limits
 
-<!-- Where it does not help, what it costs, what you did not test. -->
+The path is enabled only for text Reward with BF16, FA4, grouped expert parallelism and native router balancing. The training loss trajectories are not bit-identical. Held-out reward accuracy and final checkpoint parity were not measured.
 
 ## Acknowledgment
 
