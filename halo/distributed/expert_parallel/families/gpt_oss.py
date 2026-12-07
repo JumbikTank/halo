@@ -13,7 +13,7 @@ import torch.nn.functional as F
 from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
 from halo.kernels.fused_glu import GluCombine, fused_glu_enabled
 from halo.kernels.moe_permute import MoEExpertBiasGather
-from halo.models.moe.balancing import BALANCING_BIASES_ATTR
+from halo.models.moe.balancing import BALANCING_BIASES_ATTR, NATIVE_BALANCING_BIAS_ADOPTED_ATTR
 from halo.models.moe.expert_layout import split_interleaved_gate_up
 from halo.models.moe.family_specs import GPT_OSS
 
@@ -148,7 +148,7 @@ class EPGptOssMoELayer(EPMoELayerBase):
         if padding is None:
             result = self._dispatch_compute_combine(flat, experts, weights, input_dtype)
         else:
-            if padding.skip.numel() != flat.size(0) or bias is None:
+            if padding.skip.numel() != flat.size(0) or not getattr(self, NATIVE_BALANCING_BIAS_ADOPTED_ATTR, False):
                 raise RuntimeError("GPT-OSS Reward padding requires the full row-major batch and native router bias")
             result = self._dispatch_compute_combine(flat, experts, weights, input_dtype, suppress_tokens=padding.skip)
             # Preserve the padded hidden state for the next layer's original routing histogram.

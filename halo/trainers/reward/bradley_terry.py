@@ -35,6 +35,7 @@ from halo.data.pipeline.preferences import (
 from halo.data.pipeline.rejected_rows import report_rejected_rows
 from halo.distributed.expert_parallel.families.gpt_oss import gpt_oss_reward_padding
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
+from halo.models.moe.balancing import NATIVE_BALANCING_BIAS_ADOPTED_ATTR, iter_balancing_routers
 from halo.runtime.consensus import agree_probe_across_ranks
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.ctor_slots import get_ctor_config, resolve_ctor_positions
@@ -120,7 +121,11 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
             and pc.use_grouped_gemm
             and not pc.lowp.enabled
             and not (pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode)
-            and self._moe_balancing == "bias_update"
+            # The trainer keeps the request ("auto"); the materialized routers expose the effective mode.
+            and any(
+                getattr(router, NATIVE_BALANCING_BIAS_ADOPTED_ATTR, False)
+                for router in iter_balancing_routers(self._top_level_model())
+            )
         )
         if self._compact_gpt_oss_padding and is_global_main_process():
             logger.info("GPT-OSS Reward: reusing one expert output for identical padding")

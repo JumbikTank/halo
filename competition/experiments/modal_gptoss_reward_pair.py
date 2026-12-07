@@ -62,9 +62,13 @@ def measure_pair(repo: Path, scratch: Path) -> dict:
                             "--timeout", "440"])
             run = json.loads((out / "measure.json").read_text())
             recording = json.loads((out / launching.RECORDING_RESULT).read_text())
-            enabled = ENABLED in (out / "launch.log").read_text(errors="replace")
-            if enabled != (name == "candidate") or run["last_step"] != row["steps"] or run["world_size"] != 8:
-                raise RuntimeError(f"{name}: activation or workload mismatch")
+            launch_log = (out / "launch.log").read_text(errors="replace")
+            enabled = ENABLED in launch_log
+            if enabled != (name == "candidate"):
+                evidence = [line for line in launch_log.splitlines() if "balancing" in line or "attention backend" in line]
+                raise RuntimeError(f"{name}: expected candidate activation only; found {enabled}. Startup: {evidence[-12:]}")
+            if run["last_step"] != row["steps"] or run["world_size"] != 8:
+                raise RuntimeError(f"{name}: completed {run['last_step']} steps on {run['world_size']} ranks")
             keys = ("losses", "grad_norms", "step_times_s", "stepped_parameters", "parameter_steps")
             arms[name] = run | {key: recording[key] for key in keys}
             sys.stdout.write(f"Completed {name}: {run['rate']} {run['unit']}\n")
