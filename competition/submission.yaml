@@ -129,7 +129,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal ran every measurement: the clean 8xB300 compare.py replay of this commit against the pinned base, a one-B300 parity check on the real checkpoint, Halo's CPU tests in the Halo image on Modal CPU containers, and a Volume that keeps each replay's result directory."
+  used: "Modal ran every measurement: the clean 8xB300 compare.py replay of this commit against the pinned base, a one-B300 parity check on the real checkpoint, Halo's CPU tests in the Halo image on Modal CPU containers, and a Volume that keeps each replay's result directory. The runner behind every measurement is published for Halo users as one file, halo_kit_on_modal.py, with its page modal-kit.md on our Space."
   url: "https://huggingface.co/spaces/RealPepin/halo-padding-free"
   video: ""
 
@@ -157,7 +157,7 @@ final_review: true
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
+trajectories: ["competition/trajectories.tar.gz"]
 builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
 writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/gemma-reward.md"
                     # without signing in. Required with final_review: true. Keep it online until results
