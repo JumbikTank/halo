@@ -29,7 +29,7 @@ A float64 CPU test (`tests/cpu/trainers/test_offline_grpo_padding_free.py`) runs
 python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-offline-grpo-fsdp2 --point 4096x8
 ```
 
-Eight B300 GPUs on one node; one launch takes about 7 minutes.
+Eight B300 GPUs on one node; about 13 minutes from an empty scratch root and HF cache, the model download and data build included.
 
 ## What it builds on
 
