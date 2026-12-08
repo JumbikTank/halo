@@ -1,0 +1,33 @@
+{
+ "repo": "mistralai/Mistral-Small-4-119B-2603",
+ "revision": "a11f36bebf709121056b1dbcc943d1c6afbe494d",
+ "class_mro": [
+  "transformers.tokenization_utils_tokenizers.TokenizersBackend",
+  "transformers.tokenization_utils_base.PreTrainedTokenizerBase",
+  "transformers.utils.hub.PushToHubMixin",
+  "builtins.object"
+ ],
+ "eos": [
+  "</s>",
+  2
+ ],
+ "split_special_tokens": false,
+ "truncation": null,
+ "padding": null,
+ "added_tokens": 1000,
+ "special_added_tokens": 1000,
+ "model_type": "BPE",
+ "ignore_merges": true,
+ "byte_fallback": false,
+ "pre_tokenizer": "{\"type\":\"Sequence\",\"pretokenizers\":[{\"type\":\"Split\",\"pattern\":{\"Regex\":\"[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+|[^\\\\r\\\\n\\\\p{L}\\\\p{N}]?[\\\\p{Lu}\\\\p{Lt}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]+[\\\\p{Ll}\\\\p{Lm}\\\\p{Lo}\\\\p{M}]*|\\\\p{N}| ?[^\\\\s\\\\p{L}\\\\p{N}]+[\\\\r\\\\n/]*|\\\\s*[\\\\r\\\\n]+|\\\\s+(?!\\\\S)|\\\\s+\"},\"behavior\":\"Isolated\",\"invert\":false},{\"type\":\"ByteLevel\",\"add_prefix_space\":false,\"trim_offsets\":true,\"use_regex\":false}]}",
+ "refusal": null,
+ "bulk_s": 1.03,
+ "stock_s": 23.8,
+ "rows": 100000,
+ "rows_stock_kept": 100000,
+ "rows_bulk_kept": 100000,
+ "tokens_stock": 104641091,
+ "tokens_bulk": 104641091,
+ "lengths_equal": true,
+ "values_equal": true
+}
