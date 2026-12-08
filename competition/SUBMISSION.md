@@ -25,7 +25,7 @@ The bf16 loss trajectory is not bit-identical: step-1 loss is 1.512 on every bas
 
 - In fp32, padded and flattened scores agree within 0.026, and their non-expert gradients have cosine 1.0000.
 - Changing one pair leaves every other pair's flattened score bit-identical.
-- Swapping only the stock path's attention kernel for plain SDPA moves its bf16 loss by as much (0.15–2.50, against 0.19–1.94 for flattening). It also flips as many expert routes: 20–25% of real tokens on average over layers, against 19–23%.
+- Swapping only the stock path's attention kernel for plain SDPA moves its bf16 loss by as much as flattening does: 0.51 and 2.50 on the two batches, against 1.48 and 1.94. It also flips as many expert routes: 20–25% of real tokens on average over layers, against 19–23%.
 
 ## How to reproduce
 
