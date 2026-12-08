@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: Qwen/Qwen3-4B-Instruct-2507
 - Category (optimization tracks): other
 - Reference row (optimization tracks): qwen3-4b-offline-grpo-1gpu
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/qwen-offline-grpo
 
