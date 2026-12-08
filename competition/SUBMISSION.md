@@ -19,7 +19,7 @@ On the text-only GPT-OSS Reward path, FA4 returns zero attention output for mask
 
 ## Result
 
-At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 9,249.9 to 16,523.7 attended tokens/s/GPU (+78.64%). Peak allocated memory fell from 104.2 to 65.9 GiB per GPU. All three interleaved pairs used 100 steps and seed 42. Every reference check passed and optimizer-participation records matched.
+At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 9,268.0 to 16,745.6 tokens/s/GPU (1.807×, +80.68%). Peak allocated memory fell from 101.5 to 67.3 GiB per GPU. All three interleaved pairs used 100 steps and seed 42, and every reference check passed on every repeat. Step-1 loss was identical on all six launches, and later per-step loss gaps between base and head stayed within base-to-base run noise. These are loss-signal checks, not proof of an identical update.
 
 ## How to reproduce
 
@@ -27,7 +27,7 @@ At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput r
 python scripts/benchmarks/reference/compare.py measure gpt-oss-20b-reward-ep8 --point 4096x4
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Eight B300 GPUs on one node; one launch takes about 4 minutes once the weights are cached.
 
 ## What it builds on
 
