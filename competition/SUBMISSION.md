@@ -33,7 +33,7 @@ Eight B300 GPUs on one node; about 8 minutes from an empty scratch root and HF c
 
 <!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
 
-Nothing.
+No published work's code is reused. The work started from an internal research thread that studied josepha-mayo's public opt-hf Qwen CPU16 data-processing entry (https://github.com/josepha-mayo/halo) for its principle of not computing on unused data; the mechanism here, letting identical padded rows, whose masked queries FA4 already zeroes, reuse one expert output while their original top-k routes still count toward expert balancing, is our own on Halo's existing code.
 
 ## Limits
 
