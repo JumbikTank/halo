@@ -27,7 +27,7 @@ At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput r
 python scripts/benchmarks/reference/compare.py measure gpt-oss-20b-reward-ep8 --point 4096x4
 ```
 
-Eight B300 GPUs on one node; one launch takes about 4 minutes once the weights are cached.
+Eight B300 GPUs on one node; about 8 minutes from an empty scratch root and HF cache, the model download and data build included.
 
 ## What it builds on
 
