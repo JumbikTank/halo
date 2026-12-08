@@ -11,7 +11,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Reference row (optimization tracks): gemma4-26b-a4b-reward-ep8
 - Best-use tracks: modal
 - Team lead: @JumbikTank
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Branch of the public fork that holds the final code: opt/gemma-reward-padding-free
 
 ## What changed and why
 
