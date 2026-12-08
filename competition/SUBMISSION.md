@@ -19,9 +19,9 @@ Offline GRPO batches are padded twice: prompts on the left, completions on the r
 
 ## Result
 
-On one 8×B300 node at 4,096 tokens and batch 8, throughput rose from 3.28 to 5.88 samples/s/GPU (1.795×, +79.5%), and peak allocated memory fell from 94.7 to 87.5 GiB. The run used 2 interleaved repeats per side, as README allows for this row, with 100 steps and seed 42. finite_loss, batch_digests, step1_loss and loss_mean passed on every repeat. Step-1 loss was −0.127356 on the base and −0.127370 on the head.
+On one 8×B300 node at 4,096 tokens and batch 8, throughput rose from 3.28 to 5.88 samples/s/GPU (1.7950×, +79.50%), and peak allocated memory fell from 94.7 to 87.5 GiB. The run used 2 interleaved repeats per side, as README allows for this row, with 100 steps and seed 42. finite_loss, batch_digests, step1_loss and loss_mean passed on every repeat.
 
-A float64 CPU test (`tests/cpu/trainers/test_offline_grpo_padding_free.py`) runs the stock padded path at its real left-shifted positions against the packed path, on tiny Qwen3 and Muse Glimmer models. Completion log-probs and every gradient of the DAPO loss match. Changing one row leaves every other row's log-probs bit-identical, on CPU and on one B300 with FA4.
+A float64 CPU test (`tests/cpu/trainers/test_offline_grpo_padding_free.py`) runs the stock padded path at its real left-shifted positions against the packed path, on tiny Qwen3 and Muse Glimmer models. Completion log-probs and every gradient of the DAPO loss match. Changing one row leaves every other row's log-probs bit-identical, on CPU and on one B300 with FA4 (`muse-offline-grpo-b300-isolation.json`).
 
 ## How to reproduce
 

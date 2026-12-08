@@ -88,7 +88,11 @@ DeepSeek-V4 and the towers that scale queries by position (Mistral 4, Ministral 
 
 ### Memory: chunked log-probs
 
-The default path materializes `[B, T_completion, vocab]` logits, the memory peak on wide vocabularies with long completions (twice per micro-batch where the reference is scored live). `use_chunked_grpo_logprobs: true` computes the same log-probs from `last_hidden_state` with a vocab-chunked softmax. CP always takes this path, as do the [row-position families](#row-positions). Limits: [Chunked log-probs](../async-grpo/performance.md#chunked-log-probs).
+The padded full-logits path materializes `[B, T_completion, vocab]` logits, the memory peak on wide vocabularies with long completions (twice per micro-batch where the reference is scored live). The padding-free path below projects only the scored tokens, `[N_scored, vocab]`, so its peak follows the real completion tokens. `use_chunked_grpo_logprobs: true` computes the same log-probs from `last_hidden_state` with a vocab-chunked softmax. CP always takes this path, as do the [row-position families](#row-positions). Limits: [Chunked log-probs](../async-grpo/performance.md#chunked-log-probs).
+
+### Padding-free full-logits forward
+
+On the full-logits path, the training forward flattens each padded micro-batch into one row of its real tokens (`build_packed_rows`): every row a document with positions restarting at 0, its FlashAttention varlen boundaries passed explicitly. The vocabulary projection runs only at scored completion positions, and the log-probs return to the padded `[B, T_completion]` layout, so the loss code is unchanged. A micro-batch without padding keeps the padded forward. Under RoPE attention reads only token distance, so restarting positions moves rounding alone. `padded_rows_refusal` keeps the padded forward, and logs nothing, under tensor, expert-tensor, context or pipeline parallelism, low-precision kernels, a non-flash `attn_implementation`, a [row-position family](#row-positions), a family whose document isolation on the varlen set alone is unmeasured, or routed experts with `moe_balancing` other than `none`. Otherwise construction logs `Offline GRPO: scoring padded rows as one padding-free row`. Reference and evaluation scoring stay padded.
 
 ### MoE balancing
 

@@ -1,8 +1,8 @@
-"""Clean offline GRPO reference replay on one Modal B300 node: a candidate commit, stock compare.py, no patches.
+"""Clean offline GRPO reference replay on one Modal 8xB300 node: a candidate commit, stock compare.py, no patches.
 
-Only the container's ephemeral port range changes: gVisor defaults to 16000-65535, which Halo's unmodified
-port allocator refuses; modal_port_range_probe.py showed that writing the Linux default restores it.
-Build the target's bundle first, at the candidate HEAD: `git bundle create <bundle> HEAD ^<BASE>`.
+The container's ephemeral port range is written to the Linux default before launch: gVisor defaults to 16000-65535,
+which Halo's unmodified port allocator refuses. Both sides also run with EP_DISABLE_GIN=1 and NCCL_SOCKET_IFNAME=lo.
+Build the bundle first, at the candidate HEAD: `git bundle create /tmp/halo-grpo-unpad.bundle HEAD ^<BASE>`.
 Then: `modal run --detach modal_offline_grpo_clean.py --target muse-grpo --receipt out.json`. Every run's result directory
 lands on the volume halo-reward-receipts before parsing, and result.json is printed to the app log.
 """
@@ -38,15 +38,6 @@ class Target(NamedTuple):
 
 
 TARGETS = {
-    "qwen-grpo": Target(
-        "401576fa3115eee83f088eada10352670891d1ef",
-        "Qwen/Qwen3-4B-Instruct-2507",
-        "cdbee75f17c01a7cc42f958dc650907174af0554",
-        "qwen3-4b-offline-grpo-1gpu",
-        "Offline GRPO: scoring padded rows as one padding-free row",
-        Path("/tmp/halo-grpo-unpad.bundle"),
-        gpus=1,
-    ),
     "muse-grpo": Target(
         "401576fa3115eee83f088eada10352670891d1ef",
         "meta-models/Muse-Glimmer-30B",
@@ -196,23 +187,6 @@ def compare(name: str) -> dict:
     return run_compare(name)
 
 
-@app.function(
-    image=image,
-    gpu="B300:1",
-    cpu=8,
-    memory=65536,
-    timeout=3600,
-    startup_timeout=480,
-    retries=0,
-    max_containers=1,
-    scaledown_window=2,
-    volumes={str(RECEIPTS): receipts},
-)
-def compare_one_gpu(name: str) -> dict:
-    return run_compare(name)
-
-
 @app.local_entrypoint()
 def main(target: str, receipt: str) -> None:
-    run = compare if TARGETS[target].gpus == 8 else compare_one_gpu
-    Path(receipt).write_text(json.dumps(run.remote(target), indent=2, allow_nan=False) + "\n")
+    Path(receipt).write_text(json.dumps(compare.remote(target), indent=2, allow_nan=False) + "\n")
