@@ -1,4 +1,5 @@
-"""Offline GRPO's construction refusals, run before the trainer loads its model or tokenizes its data."""
+"""Offline GRPO's construction refusals, run before the trainer loads its model or tokenizes its data, and the gate of
+its padding-free full-logits forward."""
 
 from collections.abc import Mapping
 
@@ -6,8 +7,16 @@ from datasets import Dataset
 
 from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
+from halo.models.attention.selection import effective_attn_implementation, is_flash_attn_implementation
 from halo.models.introspection.context_window import is_bounded_length
+from halo.models.moe.config_fields import has_routed_experts
 from halo.models.moe.family_specs import attention_reads_row_positions
+from halo.models.segment_markers import (
+    SegmentMarkers,
+    find_unmarked_sequence_mixer,
+    packing_isolation_is_measured,
+    segment_markers_for,
+)
 from halo.runtime.consensus import reject_across_ranks
 from halo.trainers.construction.training_args_overrides import uses_evaluation
 from halo.trainers.grpo.offline.reference import ReferenceMode
@@ -74,6 +83,31 @@ def forwards_rows_alone(args, parallelism_config, config) -> bool:
             f"pipeline_parallel_size to take the per-row scorer."
         )
     return False
+
+
+def padded_rows_refusal(config, parallelism_config, moe_balancing: str) -> str | None:
+    """Why the full-logits loss forward keeps a micro-batch's padded rows; ``None`` when it scores their real tokens as
+    one row instead, each row a document restarting at position 0 and kept apart by the flash varlen set: the kernel
+    the padded batch's flash forward reaches after unpadding, over the same documents."""
+    pc = parallelism_config
+    if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
+        return "tensor, context or pipeline parallelism splits the rows"
+    if pc.lowp.enabled:
+        return "low-precision kernels are unchecked on a flattened row"
+    attn_impl = effective_attn_implementation(config)
+    if not is_flash_attn_implementation(attn_impl):
+        return f"attn_implementation={attn_impl!r} reads no varlen document boundaries"
+    if attention_reads_row_positions(config):
+        return "its attention reads a token's row index"
+    if (
+        not packing_isolation_is_measured(config)
+        or segment_markers_for(config) != SegmentMarkers()
+        or find_unmarked_sequence_mixer(config) is not None
+    ):
+        return "its sequence mixers are not known to keep documents apart on the varlen set alone"
+    if has_routed_experts(config) and moe_balancing != "none":
+        return f"moe_balancing={moe_balancing!r} counts padding tokens"
+    return None
 
 
 def resolve_pp_max_length(args, parallelism_config) -> int | None:

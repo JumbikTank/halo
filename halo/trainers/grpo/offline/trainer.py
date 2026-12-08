@@ -49,12 +49,13 @@ from halo.model_loading.parallel.frozen_models import place_and_freeze
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
 from halo.model_loading.parallel.whole_model import resolve_trainer_model
 from halo.models.introspection.context_window import is_bounded_length
+from halo.models.segment_markers import SegmentMarkers
 from halo.runtime.collectives import all_gather_cat
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.full_logits_memory import LogitsWidth
-from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin
+from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin, _completion_window, dense_row_spans
 from halo.trainers.grpo.objective.advantages import GROUP_ADVANTAGE_METHODS
 from halo.trainers.grpo.objective.offline_loss import (
     LOSS_TYPES,
@@ -68,6 +69,7 @@ from halo.trainers.grpo.offline.group_rows import tokenize_offline_splits
 from halo.trainers.grpo.offline.group_sampler import GroupedLoaderMixin
 from halo.trainers.grpo.offline.offline_rules import (
     forwards_rows_alone,
+    padded_rows_refusal,
     reject_encoder_decoder,
     reject_offline_cp_options,
     reject_offline_pp_options,
@@ -77,9 +79,30 @@ from halo.trainers.grpo.offline.offline_rules import (
 )
 from halo.trainers.grpo.offline.pipeline_loss import OfflineGRPOPipelineMixin
 from halo.trainers.grpo.offline.reference import OfflineGRPOReferenceMixin
+from halo.trainers.grpo.packed_forward import build_packed_rows
 from halo.trainers.metrics.world_metrics import WorldMetrics
 
 logger = logging.getLogger(__name__)
+
+
+def padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep) -> torch.Tensor:
+    """The padded full-logits scorer's ``[B, logits_to_keep]`` log-probs from one forward over the batch's real tokens:
+    row ``i``'s span (:func:`dense_row_spans`) a document, its first ``widths[i]`` completion tokens scored, zero past
+    them where the loss masks. Each document restarts at position 0 (SFT packing's convention, as
+    :func:`~halo.models.segment_markers.flattened_document_positions`), where the padded forward numbers a left-padded
+    prompt from its pad count: RoPE attention reads only ``i - j`` and NoPE layers no position, so the shift moves
+    rounding alone, and :func:`padded_rows_refusal` keeps families whose attention reads absolute positions padded. The
+    flash varlen set those positions mark is handed over, as flash would otherwise derive it in every layer."""
+    rows = build_packed_rows(input_ids, spans, widths, SegmentMarkers(cu_seq_lens=True))
+    logits = model(
+        input_ids=rows.input_ids,
+        position_ids=rows.position_ids,
+        logits_to_keep=rows.hidden_index,
+        use_cache=False,
+        **rows.kwargs,
+    ).logits
+    logps = selective_log_softmax(logits, rows.input_ids[:, rows.hidden_index + 1])[0]
+    return _completion_window(logps.split(widths), logits_to_keep)
 
 
 class OfflineGRPOTrainer(
@@ -102,6 +125,8 @@ class OfflineGRPOTrainer(
     POLICY_GRADIENT_LOSS = True
     # Each micro-batch divides by its share of the step's denominator, so the parent's grad-accum division stands.
     LOSS_IS_OWN_MEAN = True
+    # Why the full-logits forward keeps each micro-batch padded; None scores its real tokens as one row.
+    _padded_rows_reason: str | None = "the padding-free gate has not run"
 
     # Buffered per-sample key → logged sign prefixes (unclamped: negative side only, where it binds).
     _SIGN_METRIC_KEYS = {
@@ -290,6 +315,15 @@ class OfflineGRPOTrainer(
         self._configure_distributed_modes()
         self._reject_unreproducible_chunked_head()
         self._verify_full_logits_fit(self._loss_logits_width())
+        self._padded_rows_reason = (
+            padded_rows_refusal(
+                self.accelerator.unwrap_model(self.model).config, self.parallelism_config, self._moe_balancing
+            )
+            if self._scores_full_logits
+            else "the chunked or pipeline scorer forwards the rows"
+        )
+        if self._padded_rows_reason is None and is_global_main_process():
+            logger.info("Offline GRPO: scoring padded rows as one padding-free row")
         if self._precompute_reference:
             self.train_dataset = self._precompute_reference_logps(self.train_dataset, "training")
             if self.eval_dataset is not None:
@@ -425,6 +459,10 @@ class OfflineGRPOTrainer(
 
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
         if self._scores_full_logits:
+            if self._padded_rows_reason is None and model.training:
+                spans, widths = dense_row_spans(attention_mask, logits_to_keep)
+                if any(widths) and any(hi - lo < input_ids.size(1) for lo, hi in spans):
+                    return padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep)
             # +1 because the last logit (next-token pred) is excluded below.
             logits = model(
                 input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1
