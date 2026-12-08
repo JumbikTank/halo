@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: thinkingmachines/Inkling-2-Small
 - Category (optimization tracks): tokenization
 - Reference row (optimization tracks): inkling2-small-tokenization-cpu16
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/inkling-bulk-bake
 
