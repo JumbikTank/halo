@@ -54,7 +54,7 @@ from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.full_logits_memory import LogitsWidth
-from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin
+from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin, rows_forward_densely
 from halo.trainers.grpo.objective.advantages import GROUP_ADVANTAGE_METHODS
 from halo.trainers.grpo.objective.offline_loss import (
     LOSS_TYPES,
@@ -292,8 +292,14 @@ class OfflineGRPOTrainer(
         self._cache_group_ids(train_dataset, eval_dataset)
         self._configure_distributed_modes()
         self._reject_unreproducible_chunked_head()
+        unwrapped = self.accelerator.unwrap_model(self.model)
         self._packed_rows_reason = (
-            packed_rows_refusal(self.accelerator.unwrap_model(self.model).config, self.parallelism_config)
+            packed_rows_refusal(
+                unwrapped.config,
+                self.parallelism_config,
+                rows_alone=rows_forward_densely(unwrapped, self.args.per_device_train_batch_size),
+                moe_balancing=self._moe_balancing,
+            )
             if self._use_chunked_grpo_logprobs and self._pp_runner is None
             else "the full-logits or pipeline scorer forwards the rows"
         )

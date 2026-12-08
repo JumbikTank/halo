@@ -15,6 +15,7 @@ from halo.models.attention.selection import (
     is_flash_attn_implementation,
 )
 from halo.models.introspection.context_window import is_bounded_length
+from halo.models.moe.config_fields import has_routed_experts
 from halo.models.moe.family_specs import attention_reads_row_positions, find_moe_family_spec_for_config
 from halo.models.segment_markers import (
     GDN_SEGMENT_AWARE_BACKENDS,
@@ -89,11 +90,13 @@ def forwards_rows_alone(args, parallelism_config, config) -> bool:
     return False
 
 
-def packed_rows_refusal(config, parallelism_config) -> str | None:
-    """Why the chunked scorer forwards a training micro-batch's rows one by one; ``None`` when it forwards them as one
+def packed_rows_refusal(config, parallelism_config, *, rows_alone: bool, moe_balancing: str) -> str | None:
+    """Why the chunked scorer forwards a training micro-batch's rows unpacked; ``None`` when it forwards them as one
     packed row instead, each row a document whose positions restart at 0 as they do alone, kept apart by the flash
     varlen set and the family's segment markers. A llama-4 query scale is admitted: it is computed per token from
-    ``position_ids``; a family whose attention reads the row index itself is not."""
+    ``position_ids``; a family whose attention reads the row index itself is not. ``rows_alone`` is whether the run
+    would otherwise forward each row alone (:func:`~halo.trainers.grpo.logprob_scoring.rows_forward_densely`); where it
+    takes one padded forward instead, a MoE balancing histogram counts its pad tokens, which a packed row drops."""
     pc = parallelism_config
     if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
         return "tensor, context or pipeline parallelism splits the rows"
@@ -115,6 +118,8 @@ def packed_rows_refusal(config, parallelism_config) -> str | None:
         return "its GatedDeltaNet layers lack the segment-aware kernels"
     if uses_gpt_oss_sinks(config) and attn_impl != "flash_attention_4":
         return f"its attention sinks reach no varlen kernel under {attn_impl!r}"
+    if not rows_alone and has_routed_experts(config) and moe_balancing != "none":
+        return f"moe_balancing={moe_balancing!r} counts the pad tokens of the padded forward this run takes"
     return None
 
 

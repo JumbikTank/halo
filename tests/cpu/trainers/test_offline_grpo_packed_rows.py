@@ -17,6 +17,7 @@ from transformers import modeling_flash_attention_utils as flash_utils
 from transformers.models.mistral4.modeling_mistral4 import get_llama_4_attn_scale
 
 from halo.data.collators.offline_grpo import OfflineGRPODataCollatorWithPadding
+from halo.trainers.grpo.logprob_scoring import rows_forward_densely
 from halo.trainers.grpo.objective.offline_loss import offline_loss, offline_token_objective
 from halo.trainers.grpo.offline.offline_rules import packed_rows_refusal
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
@@ -185,33 +186,45 @@ def _parallelism(**modes) -> types.SimpleNamespace:
     return types.SimpleNamespace(**(unsplit | modes), lowp=types.SimpleNamespace(enabled=False))
 
 
-def _config(name: str):
+def _model_for(name: str):
     if name in ROW_POSITION_FAMILIES:
         family, overrides, _prompts, _attn = ROW_POSITION_FAMILIES[name]
-        return tiny_family_model(family, overrides=overrides).config
-    return tiny_family_model({**TINY_DENSE_FAMILIES, **TINY_MOE_FAMILIES, **TINY_MOE_VLM_FAMILIES}[name]).config
+        return tiny_family_model(family, overrides=overrides)
+    return tiny_family_model({**TINY_DENSE_FAMILIES, **TINY_MOE_FAMILIES, **TINY_MOE_VLM_FAMILIES}[name])
 
 
 FA4 = "flash_attention_4"
-# name: (model, attention, parallel modes, a phrase of the refusal or None where it packs)
+# The reference rows' per_device_train_batch_size.
+ROWS = 8
+# name: (model, attention, parallel modes, moe_balancing, a phrase of the refusal or None where it packs)
 GATES = {
-    "nemotron_h": ("nemotron_h", FA4, {}, None),
-    "mistral4": ("mistral4", FA4, {}, None),
-    "mistral3": ("mistral3", FA4, {}, None),
-    "dense": ("qwen3", FLASH, {}, None),
-    "deepseek_v4": ("deepseek_v4", FA4, {}, "row index"),
-    "sdpa": ("mistral4", "sdpa", {}, "varlen"),
-    "context_parallel": ("nemotron_h", FA4, {"is_cp_mode": True}, "parallel"),
-    "expert_tensor_parallel": ("mistral4", FA4, {"is_expert_tp_mode": True}, "parallel"),
-    "gpt_oss_sinks": ("gpt_oss", FLASH, {}, "sinks"),
+    "nemotron_h_fa4": ("nemotron_h", FA4, {}, "none", None),
+    "nemotron_h_fa2": ("nemotron_h", FLASH, {}, "none", None),
+    "mistral4": ("mistral4", FA4, {}, "bias_update_transient", None),
+    # Its llama-4 scale forwards each row alone on every backend, so no padded histogram exists to keep.
+    "mistral4_fa2": ("mistral4", FLASH, {}, "bias_update_transient", None),
+    "mistral3": ("mistral3", FA4, {}, "bias_update_transient", None),
+    "dense": ("qwen3", FLASH, {}, "auto", None),
+    "moe_balanced_rows_alone": ("qwen3_moe", FA4, {}, "bias_update", None),
+    "moe_balanced_padded": ("qwen3_moe", FLASH, {}, "bias_update", "pad tokens"),
+    "deepseek_v4": ("deepseek_v4", FA4, {}, "none", "row index"),
+    "sdpa": ("mistral4", "sdpa", {}, "none", "varlen"),
+    "context_parallel": ("nemotron_h", FA4, {"is_cp_mode": True}, "none", "parallel"),
+    "expert_tensor_parallel": ("mistral4", FA4, {"is_expert_tp_mode": True}, "none", "parallel"),
+    "gpt_oss_sinks": ("gpt_oss", FLASH, {}, "none", "sinks"),
 }
 
 
-@pytest.mark.parametrize(("name", "attention", "modes", "refusal"), list(GATES.values()), ids=list(GATES))
-def test_the_gate_packs_only_where_the_forward_stays_the_same(name, attention, modes, refusal):
-    config = _config(name)
-    set_attn_implementation(config, attention)
-    reason = packed_rows_refusal(config, _parallelism(**modes))
+@pytest.mark.parametrize(("name", "attention", "modes", "balancing", "refusal"), list(GATES.values()), ids=list(GATES))
+def test_the_gate_packs_only_where_training_stays_the_same(name, attention, modes, balancing, refusal):
+    model = _model_for(name)
+    set_attn_implementation(model.config, attention)
+    reason = packed_rows_refusal(
+        model.config,
+        _parallelism(**modes),
+        rows_alone=rows_forward_densely(model, ROWS),
+        moe_balancing=balancing,
+    )
     if refusal is None:
         assert reason is None
     else:
