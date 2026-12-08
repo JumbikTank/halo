@@ -90,6 +90,16 @@ DeepSeek-V4 and the towers that scale queries by position (Mistral 4, Ministral 
 
 The default path materializes `[B, T_completion, vocab]` logits, the memory peak on wide vocabularies with long completions (twice per micro-batch where the reference is scored live). `use_chunked_grpo_logprobs: true` computes the same log-probs from `last_hidden_state` with a vocab-chunked softmax. CP always takes this path, as do the [row-position families](#row-positions). Limits: [Chunked log-probs](../async-grpo/performance.md#chunked-log-probs).
 
+### Memory: skipping recompute
+
+With `gradient_checkpointing: true`, every backward recomputes each decoder layer's forward. On a small model whose step is bound by kernel launches rather than GPU work, that second forward is a large share of the step. `HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1` runs a training micro-batch's policy forward uncheckpointed when its activations fit: 48 hidden states per layer for each of the batch's padded tokens (Qwen3-4B keeps about 38, [Activations](../../reference/gpu-training-theory.md#activations)), plus the gradients the backward has yet to allocate, must fit the device's free bytes, less 15% of the device. A micro-batch that does not fit runs checkpointed. The layers' flags return to their values after the forward. The forward and backward run the same kernels on the same values, so the loss and every gradient are bitwise those of the checkpointed step on deterministic kernels. The first micro-batch that skips logs `Offline GRPO: skipping activation recompute where the step fits in memory`.
+
+- It applies to dense models only, as the bound was measured on one, and does nothing under PP or CP.
+- Construction refuses it with `gradient_checkpointing_plan: auto`, whose measured step would see no recompute.
+- Every rank must set it alike. A multi-rank run agrees each micro-batch's choice in one all-reduce, since a rank recomputing a layer its peers do not would issue collectives they never join.
+
+Independent of the switch, offline GRPO freezes the Python objects alive at train start out of the cyclic garbage collector (`GCFreezeCallback`), so a full collection does not walk the model and the dataset mid-step.
+
 ### MoE balancing
 
 `moe_balancing: aux_loss` warns and does nothing (a policy-gradient loss adds no router aux term), or raises at construction with `output_router_logits` on and a positive `router_aux_loss_coef`. `bias_update` works on a family whose bias exports ([Callbacks](../callbacks.md#balancingbiascallback)). The recipes set `none`.

@@ -221,7 +221,8 @@ matmul-precision or weight-sync variable, distributed setup raises `Rank-uniform
 weight load. The variables are `HALO_EP_CAPACITY_DEDUP`, the DeepEP wire parameters, `HALO_GRAD_BUCKET_MB`,
 `HALO_CHECKPOINT_WRITE_THREADS`, `HALO_CHECKPOINT_WRITERS_PER_NODE`, `DIST_NCCL_TIMEOUT_MINUTES`, `DIST_STORE_TIMEOUT_HOURS`,
 `DIST_FS_PROBE_TIMEOUT_SECONDS`, `FLASH_ATTENTION_DETERMINISTIC`, `HALO_FLEX_SLIDING`,
-`HALO_FP32_MATMUL_PRECISION`, `HALO_WEIGHT_SYNC_GATHER_AHEAD` and `HALO_WEIGHT_SYNC_PARITY_PROBE`. Without the check, a per-node
+`HALO_FP32_MATMUL_PRECISION`, `HALO_WEIGHT_SYNC_GATHER_AHEAD`, `HALO_WEIGHT_SYNC_PARITY_PROBE` and
+`HALO_OFFLINE_GRPO_SKIP_RECOMPUTE`. Without the check, a per-node
 `--env-file` rollout that reached only some nodes would diverge the collective counts from the second MoE layer
 on, or load a head_dim-256 model on a different attention backend per rank, naming nothing.
 

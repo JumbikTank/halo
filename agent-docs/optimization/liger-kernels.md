@@ -144,12 +144,13 @@ sites, warning on a request, and `cross_entropy` serves the loss.
 
 ### Upstream-covered families the toolkit extends
 
-Qwen3 MoE, Qwen3.5 / 3.6, Qwen3-Next, GptOss and Gemma 4 resolve to a Halo applier that delegates: upstream
+Qwen3, Qwen3 MoE, Qwen3.5 / 3.6, Qwen3-Next, GptOss and Gemma 4 resolve to a Halo applier that delegates: upstream
 Liger's applier runs first with every flag it declares, and the spec adds the roles it leaves eager, or takes
 over (`upstream_off`) a role upstream gets wrong for the family.
 
 | Model | model_type | Upstream applier patches | Halo's spec adds or takes over |
 |---|---|---|---|
+| Qwen3 | `qwen3` | RoPE, SwiGLU (`Qwen3MLP`), FLCE | takes over RMSNorm, `q_norm` and `k_norm` included, with torch's fused `F.rms_norm` in the llama casting mode, as for Qwen3 MoE: one fused kernel per norm launches faster than `LigerRMSNorm`, and a launch-bound step at small batch is shorter |
 | Qwen3 MoE | `qwen3_moe` | RoPE, SwiGLU (`Qwen3MoeMLP`, `Qwen3MoeExperts`), FLCE | takes over RMSNorm with torch's fused `F.rms_norm` in the llama casting mode (`rms_norm_kernel="native"`: fp32 normalize, cast back, weight multiply in the activation dtype, as `Qwen3MoeRMSNorm` does) |
 | Qwen3.5 / 3.6 dense | `qwen3_5`, `qwen3_5_text` | RMSNorm, `Qwen3_5MLP`, FLCE | GDN gated norm → `fla` |
 | Qwen3.5 / 3.6 MoE | `qwen3_5_moe`, `qwen3_5_moe_text` | RMSNorm, FLCE | GDN gated norm → `fla`; takes over `swiglu`: shared-expert `Qwen3_5MoeMLP`, withholding upstream's [routed-expert swap](#routed-experts) |

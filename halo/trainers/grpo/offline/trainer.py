@@ -15,6 +15,7 @@ step's denominator."""
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Union
 
 import datasets
@@ -35,6 +36,8 @@ from transformers import (
 )
 from trl.trainer.utils import disable_dropout_in_model, selective_log_softmax
 
+from halo.callbacks.gc_freeze import GCFreezeCallback
+from halo.callbacks.gradient_checkpointing_plan import GradientCheckpointingPlanCallback
 from halo.callbacks.variable_scheduler import VariableSchedulerCallback
 from halo.configs.grpo_offline import OfflineGRPOConfig
 from halo.data.collators.offline_grpo import (
@@ -44,11 +47,15 @@ from halo.data.collators.offline_grpo import (
 )
 from halo.distributed.context_parallel.sequence_chunks import cp_chunk_bounds, cp_sum_rows
 from halo.distributed.parallelism_config import ParallelismConfig
+from halo.env import offline_grpo_skip_recompute
 from halo.kernels.logprobs import LABEL_IGNORE_INDEX, loss_token_counts_per_row
 from halo.model_loading.parallel.frozen_models import place_and_freeze
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
 from halo.model_loading.parallel.whole_model import resolve_trainer_model
+from halo.models.gradient_checkpointing_plan import checkpointing_off
+from halo.models.introspection.config_access import text_config
 from halo.models.introspection.context_window import is_bounded_length
+from halo.models.moe.config_fields import has_routed_experts
 from halo.models.segment_markers import SegmentMarkers
 from halo.runtime.collectives import all_gather_cat
 from halo.runtime.ranks import is_global_main_process
@@ -78,6 +85,7 @@ from halo.trainers.grpo.offline.offline_rules import (
     resolve_pp_max_length,
 )
 from halo.trainers.grpo.offline.pipeline_loss import OfflineGRPOPipelineMixin
+from halo.trainers.grpo.offline.recompute_skip import layers_skipping_recompute
 from halo.trainers.grpo.offline.reference import OfflineGRPOReferenceMixin
 from halo.trainers.grpo.packed_forward import build_packed_rows
 from halo.trainers.metrics.world_metrics import WorldMetrics
@@ -127,6 +135,9 @@ class OfflineGRPOTrainer(
     LOSS_IS_OWN_MEAN = True
     # Why the full-logits forward keeps each micro-batch padded; None scores its real tokens as one row.
     _padded_rows_reason: str | None = "the padding-free gate has not run"
+    # HALO_OFFLINE_GRPO_SKIP_RECOMPUTE, resolved after the parent's setup, and whether its one INFO line was logged.
+    _skips_recompute: bool = False
+    _announced_recompute_skip: bool = False
 
     # Buffered per-sample key → logged sign prefixes (unclamped: negative side only, where it binds).
     _SIGN_METRIC_KEYS = {
@@ -230,7 +241,7 @@ class OfflineGRPOTrainer(
         self.ref_model = self._kl_reference(model, ref_model, self.beta, self.parallelism_config, peft_config)
         if self.ref_model is not None and args.disable_dropout:
             disable_dropout_in_model(self.ref_model)
-        callbacks = self._with_min_log_prob_scheduler(args, model, callbacks)
+        callbacks = [*(self._with_min_log_prob_scheduler(args, model, callbacks) or []), GCFreezeCallback()]
 
         super().__init__(
             model,
@@ -324,6 +335,7 @@ class OfflineGRPOTrainer(
         )
         if self._padded_rows_reason is None and is_global_main_process():
             logger.info("Offline GRPO: scoring padded rows as one padding-free row")
+        self._skips_recompute = self._resolve_recompute_skip()
         if self._precompute_reference:
             self.train_dataset = self._precompute_reference_logps(self.train_dataset, "training")
             if self.eval_dataset is not None:
@@ -331,6 +343,41 @@ class OfflineGRPOTrainer(
             if self.ref_model is not None:
                 self.ref_model.to("cpu")
                 self.ref_model = None
+
+    def _resolve_recompute_skip(self) -> bool:
+        """The switch applies to a dense model trained with checkpointing outside PP, whose stages forward alone;
+        CP's scorer never reaches the scope. The bound is a dense measurement, so a routed-expert model keeps its
+        recompute. The checkpointing plan chooses the recomputed layers for the whole run, so the two are refused
+        together."""
+        model_config = text_config(self.accelerator.unwrap_model(self.model).config)
+        if not (
+            offline_grpo_skip_recompute()
+            and self.args.gradient_checkpointing
+            and self._pp_runner is None
+            and not has_routed_experts(model_config)
+        ):
+            return False
+        if any(isinstance(cb, GradientCheckpointingPlanCallback) for cb in self.callback_handler.callbacks):
+            raise ValueError(
+                "HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 and gradient_checkpointing_plan: auto both choose which layers "
+                "recompute, and the plan's measured step would read the skipped recompute as none. Unset the "
+                "variable or set gradient_checkpointing_plan: off."
+            )
+        return True
+
+    def _policy_forward_scope(self, model, tokens: int) -> AbstractContextManager:
+        """COLLECTIVE on a training forward with the switch on (:func:`layers_skipping_recompute`): the policy forward
+        over at most ``tokens`` tokens without recompute where its activations fit, else as checkpointed."""
+        if not (self._skips_recompute and model.training and torch.is_grad_enabled()):
+            return nullcontext()
+        layers = layers_skipping_recompute(model, tokens)
+        if not layers:
+            return nullcontext()
+        if not self._announced_recompute_skip:
+            self._announced_recompute_skip = True
+            if is_global_main_process():
+                logger.info("Offline GRPO: skipping activation recompute where the step fits in memory")
+        return checkpointing_off(layers)
 
     def _loss_logits_width(self) -> LogitsWidth | None:
         """One logit past the completion is kept for the next-token shift. ``None`` under PP, where the last stage's
@@ -384,7 +431,9 @@ class OfflineGRPOTrainer(
         input_ids, attention_mask, logits_to_keep = self._joined_rows(inputs)
         completion_mask = inputs["completion_attention_mask"]
         advantages = inputs["advantage"]  # [B], pre-computed at tokenization (no gather needed)
-        logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
+        # The padded width bounds the padding-free forward's tokens too, read with no host sync.
+        with self._policy_forward_scope(model, input_ids.numel()):
+            logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
 
         ref_logps = None
         if self.beta != 0.0:
