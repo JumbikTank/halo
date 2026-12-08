@@ -17,9 +17,9 @@ from functools import partial
 
 import torch
 import torch.nn.functional as F
-from accelerate.utils import is_peft_model
 from datasets import IterableDataset
 from transformers import ProcessorMixin
+from transformers.modeling_outputs import SequenceClassifierOutputWithPast
 from trl import RewardTrainer
 from trl.trainer.reward_trainer import DataCollatorForPreference
 
@@ -33,8 +33,10 @@ from halo.data.pipeline.preferences import (
     vlm_preference_features,
 )
 from halo.data.pipeline.rejected_rows import report_rejected_rows
-from halo.distributed.expert_parallel.families.gemma4 import gemma4_reward_attention
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
+from halo.models.attention.sdpa_flex_sliding import SDPA_FLEX_SLIDING
+from halo.models.attention.selection import effective_attn_implementation
+from halo.models.segment_markers import flattened_document_positions, segment_marker_kwargs, segment_markers_for
 from halo.runtime.consensus import agree_probe_across_ranks
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.ctor_slots import get_ctor_config, resolve_ctor_positions
@@ -65,6 +67,13 @@ def _rendered_sides_fit(row: dict, tokenizer, max_length: int) -> bool:
         len(tokenizer(row[column], add_special_tokens=False)["input_ids"]) <= max_length
         for column in _RENDERED_SIDE_COLUMNS
     )
+
+
+def _right_padded(attention_mask: torch.Tensor) -> bool:
+    """Every row holds real tokens, then only padding. One host read; any other mask keeps the padded forward."""
+    lengths = attention_mask.sum(dim=1, keepdim=True)
+    columns = torch.arange(attention_mask.shape[1], device=attention_mask.device)
+    return bool(((lengths > 0).all() & (attention_mask.bool() == (columns < lengths)).all()).item())
 
 
 class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, RewardTrainer):
@@ -101,36 +110,60 @@ class DistributedRewardTrainer(DistributedTrainerMixin, TRLDatasetPrepMixin, Rew
             kwargs["processing_class"] = resolve_tokenizer(processing_class)
         kwargs = self._init_distributed_config(kwargs, ctor_args=args, ctor_positions=self.CTOR_POSITIONS)
         super().__init__(*args, **kwargs)
-        checkpointing_requested = self.args.gradient_checkpointing
         if self._is_vlm:
             self.processing_class = self._processor
         self._configure_distributed_modes()
+        config = getattr(getattr(self, "model", None), "config", None)
+        self._padding_free_pad_id = self._padding_free_pad_id_for(config)
+        if self._padding_free_pad_id is not None:
+            self._segment_markers = segment_markers_for(config)
+            logger.info("Gemma Reward: scoring right-padded pairs as one padding-free row")
+
+    def _padding_free_pad_id_for(self, config) -> int | None:
+        """The pad id stock pooling reads, when Gemma Reward pairs can be scored as one padding-free row: text pairs
+        from TRL's collator, packed-document attention, no balancing histogram for padding to feed, and no tensor,
+        context or pipeline split of the row."""
+        if config is None or self._is_vlm or config.model_type not in ("gemma4", "gemma4_text"):
+            return None
+        collator = self.data_collator
+        if (
+            type(collator) is not DataCollatorForPreference
+            or collator.pad_token_id != config.get_text_config().pad_token_id
+            or effective_attn_implementation(config) != SDPA_FLEX_SLIDING
+            or self._moe_balancing != "none"
+        ):
+            return None
         pc = self.parallelism_config
-        config = getattr(self.model, "config", None)
-        self._prune_gemma_padding = (
-            not self._is_vlm
-            and type(self.data_collator) is DataCollatorForPreference
-            and config is not None
-            and config.model_type in ("gemma4", "gemma4_text")
-            and self.data_collator.pad_token_id == config.get_text_config().pad_token_id
-            and self.args.bf16
-            and not checkpointing_requested
-            and not getattr(self.model, "is_gradient_checkpointing", False)
-            and not is_peft_model(self.model)
-            and pc.ep_size > 1
-            and pc.use_grouped_gemm
-            and not pc.lowp.enabled
-            and not (pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode)
-            and self._moe_balancing == "none"
-        )
-        if self._prune_gemma_padding:
-            logger.info("Gemma Reward: excluding padding-only routes before expert dispatch")
+        if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
+            return None
+        return collator.pad_token_id
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
-        if self._prune_gemma_padding and model.training:
-            with gemma4_reward_attention(inputs["attention_mask"]):
-                return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
+        if self._padding_free_pad_id is not None and model.training and _right_padded(inputs["attention_mask"]):
+            model = partial(self._padding_free_scores, model)
         return super().compute_loss(model, inputs, return_outputs, num_items_in_batch)
+
+    def _padding_free_scores(self, model, *, input_ids, attention_mask, **_) -> SequenceClassifierOutputWithPast:
+        """Stock pooling, on each row's rightmost non-pad column, over the real tokens alone: the rows become documents
+        of one ``[1, total]`` row. With no balancing histogram, padding positions change neither the scores nor their
+        gradients, since right padding sits past every attended key."""
+        position_ids = flattened_document_positions(attention_mask)
+        scores = []
+        score_head = self._top_level_model().get_submodule("score")
+        hook = score_head.register_forward_hook(lambda _module, _args, out: scores.append(out))
+        try:
+            model(
+                input_ids=input_ids[attention_mask.bool()].unsqueeze(0),
+                position_ids=position_ids,
+                use_cache=False,
+                **segment_marker_kwargs(position_ids, self._segment_markers),
+            )
+        finally:
+            hook.remove()
+        lengths = attention_mask.sum(dim=1)
+        columns = torch.arange(input_ids.shape[1], device=input_ids.device)
+        last = (columns * (input_ids != self._padding_free_pad_id)).argmax(dim=1)
+        return SequenceClassifierOutputWithPast(logits=scores[0][0, lengths.cumsum(0) - lengths + last])
 
     def _prepare_dataset(self, dataset, processing_class, args, dataset_name: str):
         """COLLECTIVE. A text split goes to TRL's preparation with its reply columns typed by
