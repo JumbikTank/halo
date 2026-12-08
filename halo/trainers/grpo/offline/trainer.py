@@ -62,7 +62,7 @@ from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.full_logits_memory import LogitsWidth
-from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin, _completion_window, dense_row_spans
+from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin, completion_window, dense_row_spans
 from halo.trainers.grpo.objective.advantages import GROUP_ADVANTAGE_METHODS
 from halo.trainers.grpo.objective.offline_loss import (
     LOSS_TYPES,
@@ -110,7 +110,7 @@ def padding_free_completion_logps(model, input_ids, spans, widths, logits_to_kee
         **rows.kwargs,
     ).logits
     logps = selective_log_softmax(logits, rows.input_ids[:, rows.hidden_index + 1])[0]
-    return _completion_window(logps.split(widths), logits_to_keep)
+    return completion_window(logps.split(widths), logits_to_keep)
 
 
 class OfflineGRPOTrainer(
@@ -333,8 +333,11 @@ class OfflineGRPOTrainer(
             if self._scores_full_logits
             else "the chunked or pipeline scorer forwards the rows"
         )
-        if self._padded_rows_reason is None and is_global_main_process():
-            logger.info("Offline GRPO: scoring padded rows as one padding-free row")
+        if is_global_main_process():
+            if self._padded_rows_reason is None:
+                logger.info("Offline GRPO: scoring padded rows as one padding-free row")
+            else:
+                logger.info("Offline GRPO: scoring padded rows as padded: %s", self._padded_rows_reason)
         self._skips_recompute = self._resolve_recompute_skip()
         if self._precompute_reference:
             self.train_dataset = self._precompute_reference_logps(self.train_dataset, "training")

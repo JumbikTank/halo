@@ -26,7 +26,6 @@ EXPECTED_DELEGATING_TYPES = {
     "qwen3_5_text",
     "qwen3_5_moe",
     "qwen3_5_moe_text",
-    "qwen3",
     "qwen3_next",
     "qwen3_moe",
     "gpt_oss",

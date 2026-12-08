@@ -126,7 +126,7 @@ def dense_row_spans(
     return host_row_spans(table)
 
 
-def _completion_window(parts: Sequence[torch.Tensor], width: int) -> torch.Tensor:
+def completion_window(parts: Sequence[torch.Tensor], width: int) -> torch.Tensor:
     return torch.stack([F.pad(part, (0, 0) * (part.dim() - 1) + (0, width - part.size(0))) for part in parts])
 
 
@@ -380,9 +380,9 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
             row_targets = torch.cat([row_ids[:width] for row_ids, width in zip(targets, widths, strict=True)])
             inputs = head.head_inputs(hidden)
             logps, entropies = head.logprobs(inputs, row_targets, self.temperature, compute_entropy)
-            all_logps.append(_completion_window(logps.split(widths), logits_to_keep))
+            all_logps.append(completion_window(logps.split(widths), logits_to_keep))
             all_entropies.append(
-                _completion_window(entropies.split(widths), logits_to_keep) if compute_entropy else None
+                completion_window(entropies.split(widths), logits_to_keep) if compute_entropy else None
             )
             if term is not None:
                 term_values.append(_completion_term_rows(term, head, inputs, rows, widths))
@@ -404,8 +404,8 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
         targets = torch.cat([row_ids[:width] for row_ids, width in zip(completion_ids, widths, strict=True)])
         logps, entropies = head.logprobs(head.head_inputs(hidden), targets, self.temperature, compute_entropy)
         return (
-            _completion_window(logps.split(widths), logits_to_keep),
-            _completion_window(entropies.split(widths), logits_to_keep) if compute_entropy else None,
+            completion_window(logps.split(widths), logits_to_keep),
+            completion_window(entropies.split(widths), logits_to_keep) if compute_entropy else None,
         )
 
     def _packed_hidden_state(self, unwrapped_model, rows):
@@ -473,7 +473,7 @@ class LogprobScoringMixin(HiddenStateForwardMixin):
         """``[B, logits_to_keep, H]``: each row trimmed and forwarded alone, then right-padded into the completion
         window."""
         hidden, widths = self._dense_last_hidden_state(unwrapped_model, input_ids, attention_mask, logits_to_keep)
-        return _completion_window(hidden.split(widths), logits_to_keep)
+        return completion_window(hidden.split(widths), logits_to_keep)
 
     def _cp_chunked_logps_impl(self, unwrapped_model, input_ids, attention_mask, labels):
         if labels.shape != input_ids.shape:

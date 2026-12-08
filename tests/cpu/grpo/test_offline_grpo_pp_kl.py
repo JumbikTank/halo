@@ -90,6 +90,7 @@ def _stub(*, beta, loss_type, pg, min_log_prob, policy, reference) -> types.Simp
         # The non-PP side scores through TRL's full-logits path, the one PP's last stage replaces.
         _scores_full_logits=True,
         _padded_rows_reason=OfflineGRPOTrainer._padded_rows_reason,
+        _skips_recompute=OfflineGRPOTrainer._skips_recompute,
         _sign_metrics={"train": WorldMetrics(), "eval": WorldMetrics()},
         _SIGN_METRIC_KEYS=OfflineGRPOTrainer._SIGN_METRIC_KEYS,
         _pp_ref_sweep=None,
@@ -106,6 +107,7 @@ def _stub(*, beta, loss_type, pg, min_log_prob, policy, reference) -> types.Simp
         "_pp_normalizer",
         "_pp_step_normalizer",
         "_pp_eval_normalizer",
+        "_policy_forward_scope",
         "_pp_token_loss",
     ):
         setattr(me, name, types.MethodType(getattr(OfflineGRPOTrainer, name), me))

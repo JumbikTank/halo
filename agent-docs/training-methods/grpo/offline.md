@@ -88,7 +88,9 @@ DeepSeek-V4 and the towers that scale queries by position (Mistral 4, Ministral 
 
 ### Memory: chunked log-probs
 
-The default path materializes `[B, T_completion, vocab]` logits, the memory peak on wide vocabularies with long completions (twice per micro-batch where the reference is scored live). `use_chunked_grpo_logprobs: true` computes the same log-probs from `last_hidden_state` with a vocab-chunked softmax. CP always takes this path, as do the [row-position families](#row-positions). Limits: [Chunked log-probs](../async-grpo/performance.md#chunked-log-probs).
+The default full-logits path keeps the logits of the scored completion positions, the memory peak on wide vocabularies with long completions (twice per micro-batch where the reference is scored live). A padded batch keeps `[B, T_completion + 1, vocab]`. `use_chunked_grpo_logprobs: true` computes the same log-probs from `last_hidden_state` with a vocab-chunked softmax. CP always takes this path, as do the [row-position families](#row-positions). Limits: [Chunked log-probs](../async-grpo/performance.md#chunked-log-probs).
+
+On the full-logits path, a training forward over a batch with padding runs padding-free: each row's prompt and completion, pads dropped, are packed into one row of documents that restart at position 0, with the flash varlen boundaries handed to the model, and only the real completion tokens' logits are kept. The log-probs come back in the padded `[B, T_completion]` layout. TP, CP or PP, low-precision kernels, a non-flash attention, attention that reads row positions, sequence mixers not known to keep documents apart, routed experts with `moe_balancing` other than `none`, and the chunked and pipeline scorers stay padded; the main process logs which path it took and, when padded, why.
 
 ### Memory: skipping recompute
 
