@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16
 - Category (optimization tracks): data-processing
 - Reference row (optimization tracks): nemotron-3.5-lightning-data-processing-cpu16
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/nemotron-bulk-bake
 
