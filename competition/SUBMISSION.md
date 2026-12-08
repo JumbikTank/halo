@@ -19,13 +19,13 @@ Gemma 4 Reward batches are about half padding, and Halo ran the whole decoder ov
 
 ## Result
 
-At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 4,549.0 to 9,698.1 tokens/s/GPU (2.132×, +113.19%). Peak allocated memory fell from 198.0 to 104.4 GiB per GPU. All three interleaved pairs used 100 steps and seed 42, and every reference check passed on every repeat.
+At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 4,549.0 to 9,698.1 tokens/s/GPU (2.1319×, +113.19%). Peak allocated memory fell from 198.0 to 104.4 GiB per GPU. All three interleaved pairs used 100 steps and seed 42, and every reference check passed on every repeat.
 
-The bf16 loss trajectory is not bit-identical: step-1 loss is 1.512 on every base launch and 1.462 on every head launch. A one-B300 check on the pinned checkpoint (`gemma-reward-b300-parity.json`) traces this to bf16 noise amplified by MoE routing:
+The bf16 loss trajectory is not bit-identical to the base. A one-B300 check on the pinned checkpoint (`gemma-reward-b300-parity.json`) traces this to bf16 noise amplified by MoE routing; `notes` gives its figures:
 
-- In fp32, padded and flattened scores agree within 0.026, and their non-expert gradients have cosine 1.0000.
+- Swapping only the stock path's attention kernel for plain SDPA moves the bf16 step-1 loss and gradient as much as flattening does, and flips as many expert routes.
+- In fp32, padded and flattened scores and gradients agree.
 - Changing one pair leaves every other pair's flattened score bit-identical.
-- Swapping only the stock path's attention kernel for plain SDPA moves its bf16 loss by as much as flattening does: 0.51 and 2.50 on the two batches, against 1.48 and 1.94. It also flips as many expert routes: 20–25% of real tokens on average over layers, against 19–23%.
 
 ## How to reproduce
 
@@ -38,6 +38,8 @@ Eight B300 GPUs on one node; about 9 minutes from an empty scratch root and HF c
 ## What it builds on
 
 <!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+
+Nothing.
 
 ## Limits
 
