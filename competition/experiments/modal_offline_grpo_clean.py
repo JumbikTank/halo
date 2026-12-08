@@ -1,10 +1,11 @@
-"""Clean offline GRPO reference replay on one Modal B300 node: a candidate commit, stock compare.py, no patches.
+"""Clean offline GRPO reference replay on one Modal B300 GPU: a candidate commit, stock compare.py, no patches.
 
-Only the container's ephemeral port range changes: gVisor defaults to 16000-65535, which Halo's unmodified
-port allocator refuses; modal_port_range_probe.py showed that writing the Linux default restores it.
-Build the target's bundle first, at the candidate HEAD: `git bundle create <bundle> HEAD ^<BASE>`.
-Then: `modal run --detach modal_offline_grpo_clean.py --target muse-grpo --receipt out.json`. Every run's result directory
-lands on the volume halo-reward-receipts before parsing, and result.json is printed to the app log.
+The container's ephemeral port range is written to the Linux default, 32768-60999, before launch: gVisor defaults to
+16000-65535, which Halo's unmodified port allocator refuses. Both sides also run with EP_DISABLE_GIN=1 and
+NCCL_SOCKET_IFNAME=lo, and with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 in front of the command (the base ignores it).
+Build the bundle first, at the candidate HEAD: `git bundle create /tmp/halo-qwen-v3.bundle HEAD ^<BASE>`.
+Then: `modal run --detach modal_offline_grpo_clean.py --target qwen-grpo --receipt out.json`. Every run's result
+directory lands on the volume halo-reward-receipts before parsing, and result.json is printed to the app log.
 """
 
 import json
@@ -33,32 +34,20 @@ class Target(NamedTuple):
     bundle: Path
     gpus: int = 8
     launch_timeout: int = 440
-    # 2 only for the four long rows README names; competition/relaxed_repeats.py refuses any other row.
-    repeats: int = REPEATS
     # HALO_* switches put in front of run.command (README.md:218); the base ignores them.
     env: tuple[tuple[str, str], ...] = ()
 
 
 TARGETS = {
     "qwen-grpo": Target(
-        "86a7a21bfed012d4ad4166972b57f03a816e8fbe",
+        "b9e113304fa6addba516acb7830a08c3624a5cbe",
         "Qwen/Qwen3-4B-Instruct-2507",
         "cdbee75f17c01a7cc42f958dc650907174af0554",
         "qwen3-4b-offline-grpo-1gpu",
         "Offline GRPO: skipping activation recompute where the step fits in memory",
-        Path("/tmp/halo-qwen-v2.bundle"),
+        Path("/tmp/halo-qwen-v3.bundle"),
         gpus=1,
         env=(("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE", "1"),),
-    ),
-    "muse-grpo": Target(
-        "401576fa3115eee83f088eada10352670891d1ef",
-        "meta-models/Muse-Glimmer-30B",
-        "1297fd7dfeac4598948a5d15886968435c81c2b7",
-        "muse-glimmer-30b-offline-grpo-fsdp2",
-        "Offline GRPO: scoring padded rows as one padding-free row",
-        Path("/tmp/halo-grpo-unpad.bundle"),
-        launch_timeout=900,
-        repeats=2,
     ),
 }
 
@@ -141,10 +130,9 @@ def run_compare(name: str) -> dict:
     print(f"Candidate {target.head[:12]} over {BASE[:12]}; stock allocator picked {port}", flush=True)  # noqa: T201
     hub.snapshot_download(target.model, revision=target.revision, token=False, cache_dir=scratch / "hf" / "hub")
     out = scratch / "result"
-    kit = "scripts/benchmarks/reference/compare.py" if target.repeats >= REPEATS else "competition/relaxed_repeats.py"
     command = [
         sys.executable,
-        kit,
+        "scripts/benchmarks/reference/compare.py",
         "run",
         target.row,
         "--base",
@@ -154,7 +142,7 @@ def run_compare(name: str) -> dict:
         "--out",
         str(out),
         "--repeats",
-        str(target.repeats),
+        str(REPEATS),
         "--timeout",
         str(target.launch_timeout),
     ]
@@ -186,22 +174,6 @@ def run_compare(name: str) -> dict:
 
 @app.function(
     image=image,
-    gpu="B300:8",
-    cpu=16,
-    memory=131072,
-    timeout=7200,
-    startup_timeout=480,
-    retries=0,
-    max_containers=1,
-    scaledown_window=2,
-    volumes={str(RECEIPTS): receipts},
-)
-def compare(name: str) -> dict:
-    return run_compare(name)
-
-
-@app.function(
-    image=image,
     gpu="B300:1",
     cpu=8,
     memory=65536,
@@ -218,5 +190,4 @@ def compare_one_gpu(name: str) -> dict:
 
 @app.local_entrypoint()
 def main(target: str, receipt: str) -> None:
-    run = compare if TARGETS[target].gpus == 8 else compare_one_gpu
-    Path(receipt).write_text(json.dumps(run.remote(target), indent=2, allow_nan=False) + "\n")
+    Path(receipt).write_text(json.dumps(compare_one_gpu.remote(target), indent=2, allow_nan=False) + "\n")
