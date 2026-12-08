@@ -29,7 +29,7 @@ A float64 CPU test (`tests/cpu/trainers/test_offline_grpo_padding_free.py`) runs
 python scripts/benchmarks/reference/compare.py measure qwen3-4b-offline-grpo-1gpu --point 6144x8
 ```
 
-One B300; one launch takes about 2 minutes once the weights are cached.
+One B300; about 3 minutes from an empty scratch root and HF cache, the model download and data build included.
 
 ## What it builds on
 
