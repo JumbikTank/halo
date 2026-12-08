@@ -11,7 +11,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Reference row (optimization tracks): qwen3-4b-offline-grpo-1gpu
 - Best-use tracks: modal
 - Team lead: @JumbikTank
-- Branch of the public fork that holds the final code: <!-- for example work -->
+- Branch of the public fork that holds the final code: opt/qwen-offline-grpo
 
 ## What changed and why
 
