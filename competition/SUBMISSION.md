@@ -39,7 +39,7 @@ Eight B300 GPUs on one node; about 9 minutes from an empty scratch root and HF c
 
 <!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
 
-Nothing.
+No published work's code is reused. The work started from an internal research thread that studied josepha-mayo's public opt-hf Qwen CPU16 data-processing entry (https://github.com/josepha-mayo/halo) for its principle of not computing on unused data; the mechanism here, flattening the right-padded Reward pairs into one row of real tokens with a per-pair causal mask, is our own on Halo's existing code.
 
 ## Limits
 
