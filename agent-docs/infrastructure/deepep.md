@@ -89,6 +89,8 @@ run:
   matmuls round through TF32.
 - `HALO_WEIGHT_SYNC_GATHER_AHEAD` sets the order in which a push issues its expert gathers, and
   `HALO_WEIGHT_SYNC_PARITY_PROBE` whether a rank runs the first push's probe forward.
+- `HALO_OFFLINE_GRPO_SKIP_RECOMPUTE` decides whether a rank joins the all-reduce that agrees each offline GRPO
+  micro-batch's recompute ([Offline GRPO](../training-methods/grpo/offline.md#memory-skipping-recompute)).
 - `HALO_DEEPEP_GPU_TIMEOUT_SECONDS`, `HALO_DEEPEP_NUM_SMS`, `HALO_DEEPEP_NUM_QPS`,
   `HALO_DEEPEP_GIN_MAX_TOKENS_PER_RANK` and `EP_DISABLE_GIN` are wire parameters both ends of the all-to-all share.
 
