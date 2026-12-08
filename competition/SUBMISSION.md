@@ -33,7 +33,7 @@ The bf16 loss trajectory is not bit-identical: step-1 loss is 1.512 on every bas
 python scripts/benchmarks/reference/compare.py measure gemma4-26b-a4b-reward-ep8 --point 4096x4
 ```
 
-Eight B300 GPUs on one node; one launch takes about 4 minutes once the weights are cached.
+Eight B300 GPUs on one node; about 9 minutes from an empty scratch root and HF cache, the model download and data build included.
 
 ## What it builds on
 

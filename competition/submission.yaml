@@ -58,7 +58,7 @@ run:
   config: "scripts/benchmarks/reference/configs/gemma4-26b-a4b-reward-ep8.yaml"
   gpus: 8
   hardware: "B300"
-  minutes: 4        # how long the command takes on that hardware
+  minutes: 9        # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -168,7 +168,8 @@ artifacts:
   - competition/experiments/gemma-reward-b300-clean-replay.json
   - competition/experiments/gemma-reward-b300-parity.json
   - competition/experiments/modal_gemma_reward_clean.py
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
+agents:             # coding agents used
+  - {name: "Claude Code", model: "claude-opus-5-5"}
 notes: "Measured on one Modal 8xB300 node with the unmodified `compare.py run` of commit ef4f62cb766ae493f1e4f9bb9a4af60103f73516, checked out clean over the pinned base. The one environment change: the container's ephemeral port range was written to 32768-60999 before launch, so Halo's own port allocator admits torchrun under gVisor. gemma-reward-b300-parity.json is a one-B300 check on the pinned checkpoint: padded and flattened scores and gradients in fp32, document isolation, attention paths and MoE routes in bf16."
 limitations: "Enabled only for text Reward on Gemma 4 with TRL's preference collator, the sdpa_flex_sliding backend, no MoE balancing and no tensor, context or pipeline split. bf16 runs are not bit-identical to the base: the packed row runs other attention and GEMM shapes, which flip MoE top-k routes as often as swapping the stock path's attention kernel does. In fp32 the two paths agree."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
