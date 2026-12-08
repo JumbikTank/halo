@@ -1,0 +1,124 @@
+{
+ "fetch_s": 17.0,
+ "cpus": 48,
+ "gigatoken": null,
+ "gigatoken_dist": "0.9.0",
+ "inkling": {
+  "class_mro": [
+   "transformers.tokenization_utils_tokenizers.TokenizersBackend",
+   "transformers.tokenization_utils_base.PreTrainedTokenizerBase",
+   "transformers.utils.hub.PushToHubMixin",
+   "builtins.object"
+  ],
+  "eos": [
+   "<|content_model_end_sampling|>",
+   200006
+  ],
+  "split_special_tokens": false,
+  "truncation": null,
+  "padding": null,
+  "encode_special_tokens": false,
+  "len": 200058,
+  "timings": {
+   "rep0": {
+    "read_s": 0.956,
+    "to_str_s": 0.172,
+    "build_s": 0.514,
+    "to_list_s": 0.748,
+    "encode_s": 1.894,
+    "eos_s": 0.15,
+    "total_s": 4.434,
+    "cpu_s": 9.02,
+    "json_mb": 9.3,
+    "offsets_dtype": "int64",
+    "values_dtype": "uint32",
+    "ak_input": {
+     "error": "TypeError('awkward input must be an array of strings or bytestrings')"
+    }
+   },
+   "rep1": {
+    "read_s": 0.938,
+    "to_str_s": 0.211,
+    "build_s": 0.565,
+    "to_list_s": 1.808,
+    "encode_s": 0.577,
+    "eos_s": 0.154,
+    "total_s": 4.253,
+    "cpu_s": 7.31,
+    "json_mb": 9.3,
+    "offsets_dtype": "int64",
+    "values_dtype": "uint32",
+    "ak_input": {
+     "error": "TypeError('awkward input must be an array of strings or bytestrings')"
+    }
+   }
+  },
+  "stock_s": 66.7,
+  "rows_stock_kept": 100000,
+  "rows_giga_kept": 100000,
+  "kept_rows_equal_mask": true,
+  "tokens_stock": 110427680,
+  "tokens_giga": 110427680,
+  "rows_len_mismatch": 0,
+  "values_equal": true
+ },
+ "nemotron": {
+  "class_mro": [
+   "transformers.tokenization_utils_tokenizers.TokenizersBackend",
+   "transformers.tokenization_utils_base.PreTrainedTokenizerBase",
+   "transformers.utils.hub.PushToHubMixin",
+   "builtins.object"
+  ],
+  "eos": [
+   "<|im_end|>",
+   11
+  ],
+  "split_special_tokens": false,
+  "truncation": null,
+  "padding": null,
+  "encode_special_tokens": false,
+  "len": 131072,
+  "timings": {
+   "rep0": {
+    "read_s": 2.008,
+    "to_str_s": 0.174,
+    "build_s": 0.49,
+    "to_list_s": 17.221,
+    "encode_s": 1.203,
+    "eos_s": 0.206,
+    "total_s": 21.3,
+    "cpu_s": 25.42,
+    "json_mb": 6.2,
+    "offsets_dtype": "int64",
+    "values_dtype": "uint32",
+    "ak_input": {
+     "error": "TypeError('awkward input must be an array of strings or bytestrings')"
+    }
+   },
+   "rep1": {
+    "read_s": 0.937,
+    "to_str_s": 0.157,
+    "build_s": 0.441,
+    "to_list_s": 0.539,
+    "encode_s": 0.702,
+    "eos_s": 0.167,
+    "total_s": 2.943,
+    "cpu_s": 5.3,
+    "json_mb": 6.2,
+    "offsets_dtype": "int64",
+    "values_dtype": "uint32",
+    "ak_input": {
+     "error": "TypeError('awkward input must be an array of strings or bytestrings')"
+    }
+   }
+  },
+  "stock_s": 83.0,
+  "rows_stock_kept": 100000,
+  "rows_giga_kept": 100000,
+  "kept_rows_equal_mask": true,
+  "tokens_stock": 104641092,
+  "tokens_giga": 104641092,
+  "rows_len_mismatch": 0,
+  "values_equal": true
+ }
+}
