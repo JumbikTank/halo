@@ -156,6 +156,7 @@ trajectories: ["competition/trajectories.tar.gz"]
 builds_on:          # anyone else's published work you reused. You only get credit for what you add on top.
   - "https://pypi.org/project/gigatoken/0.9.0/"
   - "https://github.com/huggingface/trl"
+  - "https://github.com/josepha-mayo/halo/tree/34453943efa569e93cf8ce6976416f4ea20654c4"
 writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/mistral-bulk-bake.md"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
