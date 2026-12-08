@@ -1,23 +1,15 @@
-"""The raw-text bake in bulk, opted into with ``HALO_BULK_GIGATOKEN_BAKE=1``: a split's documents encoded in one
-in-process call, closed by EOS and, for a packed ``bfd`` bake, packed by TRL's best-fit decreasing, with no per-row map,
-filter pass or Python list of ids. Unset, every bake takes the per-row path unchanged.
-
-The ids are the model's tokenizer's: the encoder is built from the live fast tokenizer's serialized backend
-(``backend_tokenizer.to_str()``, what transformers encodes with, its truncation and padding cleared as transformers
-clears them for an untruncated call) by gigatoken (https://pypi.org/project/gigatoken/0.9.0/), a Rust BPE encoder that
-reads a tokenizer.json and encodes a batch on a thread pool. Before the bulk encode, transformers' own call encodes a
-probe set and a spread of the split's documents and any difference raises. Taken only when :func:`bulk_text_refusal`
-refuses nothing; any refusal leaves the per-row map of :func:`halo.data.preprocessed.tokenization.tokenize_dataset`,
-which this module never changes."""
+"""The raw-text bake in bulk, opted into with ``HALO_BULK_GIGATOKEN_BAKE=1``: a split encoded in one in-process call by
+gigatoken (https://pypi.org/project/gigatoken/0.9.0/) over the live tokenizer's own tokenizer.json, its rows dropped and
+closed in numpy and, for a ``bfd`` pack, packed as TRL's ``_pack_bfd`` packs. :func:`bulk_text_path` decides per split;
+a refused split, or any split without the variable, takes the per-row path unchanged."""
 
 from __future__ import annotations
 
 import logging
 from bisect import bisect_left, insort
 from collections import deque
-from collections.abc import Callable, Generator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
@@ -31,10 +23,11 @@ from tokenizers.models import BPE
 from transformers import PreTrainedTokenizerBase
 from transformers.tokenization_utils_tokenizers import TokenizersBackend
 
+from halo.data.pipeline.coordinated_map import resolve_map_num_proc
 from halo.data.pipeline.rejected_rows import report_rejected_rows
 from halo.env import env_flag
 from halo.hardware import available_cpu_count
-from halo.model_loading.tokenizer_backend import TOKENIZER_BACKENDS, _equivalence_probes, gigatoken
+from halo.model_loading.tokenizer_backend import TOKENIZER_BACKENDS, equivalence_probes, gigatoken
 from halo.runtime.ranks import is_multi_rank_run
 
 try:
@@ -58,6 +51,8 @@ BULK_MAX_TEXT_BYTES = 4 << 30
 # passed over, so the check stays a small share of the bake.
 _CHECKED_DOCUMENTS = 16
 _CHECKED_DOCUMENT_MAX_BYTES = 1 << 15
+# The longest kept document up to this size is checked too, so a long document is never left out of the check.
+_LONGEST_CHECKED_DOCUMENT_BYTES = 1 << 18
 # A list column's chunk holds at most this many values, so its int32 offsets cannot overflow.
 _MAX_CHUNK_VALUES = (1 << 31) - 1
 
@@ -79,6 +74,8 @@ def bulk_text_config_refusal(config: PreprocessingConfig) -> str | None:
         return "completion-only labels are masked per row"
     if config.reasoning_effort_field:
         return "a reasoning effort column renders per row"
+    if config.pack_sequences and config.packing_strategy != "bfd":
+        return f"packing_strategy {config.packing_strategy!r} packs in map workers; the bulk path packs bfd only"
     if config.tokenizer_backend not in TOKENIZER_BACKENDS:
         return f"unknown tokenizer_backend {config.tokenizer_backend!r}"
     overrides = [knob for knob in ("pad_token", "eos_token", "bos_token", "chat_template") if getattr(config, knob)]
@@ -130,13 +127,17 @@ def _gigatoken_family(backend: BackendTokenizer) -> bool:
     return pre_tokenizer is not None and b'"ByteLevel"' in pre_tokenizer.__getstate__()
 
 
-@contextmanager
-def _operation(name: str) -> Generator[None]:
-    """Logged as a coordinated dataset operation is, so a bake's stage ledger names the bulk stages."""
-    label = f"[{name}] Main (rank 0)"
-    logger.info(f"{label}...")
-    yield
-    logger.info(f"{label} completed")
+def bulk_text_path(dataset: Dataset, tokenizer: Any, config: PreprocessingConfig, split_name: str) -> bool:
+    """Whether ``split_name`` takes the bulk path, its refusal logged once: a WARNING when the variable asked for the
+    bulk path, so the per-row fallback is never silent, DEBUG otherwise."""
+    refusal = bulk_text_refusal(dataset, tokenizer, config)
+    if refusal is None:
+        return True
+    if bulk_bake_requested():
+        logger.warning(f"{BULK_BAKE_ENV}=1, but the {split_name} split is tokenized row by row: {refusal}")
+    else:
+        logger.debug(f"Tokenizing the {split_name} split row by row: {refusal}")
+    return False
 
 
 def build_bulk_encoder(tokenizer: Any) -> Any:
@@ -148,6 +149,14 @@ def build_bulk_encoder(tokenizer: Any) -> Any:
         backend.no_padding()
     assert gigatoken is not None  # bulk_text_refusal refuses without it
     return gigatoken.Tokenizer.from_json(backend.to_str())
+
+
+def _text_column(dataset: Dataset, text_field: str) -> pa.Array:
+    """``text_field`` as one ``large_string`` array: a ``string`` column's chunks cannot join past 2 GiB of text."""
+    column = dataset.data.column(text_field)
+    if pa.types.is_string(column.type):
+        column = column.cast(pa.large_string())
+    return column.combine_chunks()
 
 
 def _string_offsets(array: pa.Array) -> np.ndarray:
@@ -178,11 +187,21 @@ def _encoded_lists(encoded: Any) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _check_encoder(encoder: Any, tokenizer: Any, texts: pa.Array, offsets: np.ndarray, keep: np.ndarray) -> None:
-    """Raise unless transformers' own call and ``encoder`` give the same ids on the probes and a spread of the kept
-    documents (``offsets`` their byte offsets)."""
-    candidates = np.flatnonzero(keep & (np.diff(offsets) <= _CHECKED_DOCUMENT_MAX_BYTES))
+    """Raise unless transformers' own call and ``encoder`` give the same ids on the backend probes, every added token
+    in context, a spread of the kept documents and the longest kept one up to a size bound (``offsets`` their byte
+    offsets). A spot check: documents outside it are not compared."""
+    sizes = np.diff(offsets)
+    candidates = np.flatnonzero(keep & (sizes <= _CHECKED_DOCUMENT_MAX_BYTES))
     picked = candidates[np.linspace(0, len(candidates) - 1, min(_CHECKED_DOCUMENTS, len(candidates)), dtype=np.int64)]
-    probes = _equivalence_probes(tokenizer) + texts.take(pa.array(picked, type=pa.int64())).to_pylist()
+    bounded = np.flatnonzero(keep & (sizes <= _LONGEST_CHECKED_DOCUMENT_BYTES))
+    if len(bounded):
+        picked = np.append(picked, bounded[np.argmax(sizes[bounded])])
+    added = [token.content for token in tokenizer.added_tokens_decoder.values()]
+    probes = [
+        *equivalence_probes(tokenizer),
+        *(f"x{token}y {token}\n" for token in added),
+        *texts.take(pa.array(picked, type=pa.int64())).to_pylist(),
+    ]
     expected = tokenizer(probes, add_special_tokens=False, truncation=False)["input_ids"]
     offsets, ids = _encoded_lists(encoder.encode_batch(probes))
     for index, (text, want) in enumerate(zip(probes, expected, strict=True)):
@@ -191,8 +210,14 @@ def _check_encoder(encoder: Any, tokenizer: Any, texts: pa.Array, offsets: np.nd
             raise ValueError(
                 f"The bulk encoder (gigatoken over {tokenizer.name_or_path}'s tokenizer.json) diverges from the "
                 f"tokenizer on {text[:60]!r}: {want[:10]}... != {got[:10]}.... Report it with the tokenizer and text; "
-                "until fixed, the bake cannot encode in bulk."
+                f"until fixed, bake without {BULK_BAKE_ENV}."
             )
+
+
+def _thread_count(config: PreprocessingConfig) -> int:
+    """Threads for the numpy close and gather: the bake's worker count (``num_proc``, else ``HALO_DATASET_NUM_PROC``,
+    else Halo's default), at most the CPUs the process may use."""
+    return max(1, min(resolve_map_num_proc(config.num_proc), available_cpu_count()))
 
 
 def _parallel(work: Callable[[int, int], None], count: int, threads: int) -> None:
@@ -254,41 +279,40 @@ def encode_documents(
     that is a non-empty string, encoded without special tokens, cut to ``max_length`` (less EOS's slot) unless
     packing, then closed by EOS under ``append_eos`` when the tokenizer has one; a document left with no id is
     dropped. Refuses a split that lost every row, as the filter does. The ids are int32, the width ``datasets``
-    stores ``input_ids`` at when every id fits it, else int64."""
-    threads = available_cpu_count()
+    stores ``input_ids`` at when every id fits it, else int64. gigatoken's encode runs on its own thread pool, sized
+    by the CPUs the process may use (``RAYON_NUM_THREADS`` overrides it)."""
+    threads = _thread_count(config)
     rows = len(dataset)
-    logger.info(f"Tokenizing {split_name} split ({rows} examples) in bulk...")
+    logger.info(f"Tokenizing the {split_name} split ({rows} examples) in bulk with gigatoken...")
     if rows == 0:
         return np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int32)
-    with _operation(f"encoding {split_name} in bulk"):
-        encoder = build_bulk_encoder(tokenizer)
-        texts = dataset.data.column(config.text_field).combine_chunks()
-        keep = np.ones(rows, dtype=bool)
-        if texts.null_count:
-            keep = ~texts.is_null().to_numpy(zero_copy_only=False)
-            texts = texts.fill_null("")
-        text_offsets = _string_offsets(texts)
-        keep &= np.diff(text_offsets) > 0
-        if keep.any():
-            _check_encoder(encoder, tokenizer, texts, text_offsets, keep)
-        offsets, ids = _encoded_lists(encoder.encode_batch(_strings(texts, text_offsets)))
+    encoder = build_bulk_encoder(tokenizer)
+    texts = _text_column(dataset, config.text_field)
+    keep = np.ones(rows, dtype=bool)
+    if texts.null_count:
+        keep = ~texts.is_null().to_numpy(zero_copy_only=False)
+        texts = texts.fill_null("")
+    text_offsets = _string_offsets(texts)
+    keep &= np.diff(text_offsets) > 0
+    if keep.any():
+        _check_encoder(encoder, tokenizer, texts, text_offsets, keep)
+    offsets, ids = _encoded_lists(encoder.encode_batch(_strings(texts, text_offsets)))
     eos = tokenizer.eos_token_id if config.append_eos else None
     widest = max(encoder.vocab_size - 1, eos or 0)
     dtype = np.int32 if widest <= np.iinfo(np.int32).max else np.int64
     cap = None if config.pack_sequences else config.max_length - (eos is not None)
-    with _operation(f"closing {split_name}'s documents"):
-        lengths = np.diff(offsets)
-        if cap is not None:
-            np.minimum(lengths, cap, out=lengths)
-        keep &= lengths + (eos is not None) > 0
-        if not keep.all() or cap is not None:
-            # Dropped or cut rows, compacted before the vectorized close.
-            starts, sizes = offsets[:-1][keep].tolist(), lengths[keep]
-            pieces = [ids[start : start + size] for start, size in zip(starts, sizes.tolist(), strict=True)]
-            ids = np.concatenate(pieces) if pieces else ids[:0]
-            offsets = np.zeros(len(sizes) + 1, dtype=np.int64)
-            np.cumsum(sizes, out=offsets[1:])
-        offsets, values = _close_documents(offsets, ids, eos, dtype, threads)
+    lengths = np.diff(offsets)
+    if cap is not None:
+        np.minimum(lengths, cap, out=lengths)
+    keep &= lengths + (eos is not None) > 0
+    if not keep.all() or cap is not None:
+        # Dropped or cut rows, compacted before the vectorized close.
+        starts, sizes = offsets[:-1][keep].tolist(), lengths[keep]
+        pieces = [ids[start : start + size] for start, size in zip(starts, sizes.tolist(), strict=True)]
+        ids = np.concatenate(pieces) if pieces else ids[:0]
+        offsets = np.zeros(len(sizes) + 1, dtype=np.int64)
+        np.cumsum(sizes, out=offsets[1:])
+    offsets, values = _close_documents(offsets, ids, eos, dtype, threads)
     kept_rows = len(offsets) - 1
     if rows > 0 and kept_rows == 0:
         raise ValueError(
@@ -298,6 +322,7 @@ def encode_documents(
             "against the config."
         )
     report_rejected_rows(rows, kept_rows, f"tokenization of '{split_name}' (rows over max_length={config.max_length})")
+    logger.info(f"Encoded {kept_rows} documents of the {split_name} split in bulk ({len(values)} ids)")
     return offsets, values
 
 
@@ -376,25 +401,25 @@ def bulk_bake_packed(dataset: Dataset, tokenizer: Any, config: PreprocessingConf
     if len(offsets) == 1:
         raise ValueError(f"Cannot pack the {split_name} split: it has no rows.")
     seq_length = config.max_length
-    with _operation(f"packing the {split_name} split in bulk"):
-        documents, cut, row_offsets = pack_bfd_truncate(np.diff(offsets), seq_length)
-        packed_offsets = np.zeros(len(cut) + 1, dtype=np.int64)
-        np.cumsum(cut, out=packed_offsets[1:])
-        packed = np.empty(int(packed_offsets[-1]), dtype=values.dtype)
-        starts = offsets[documents]
+    documents, cut, row_offsets = pack_bfd_truncate(np.diff(offsets), seq_length)
+    packed_offsets = np.zeros(len(cut) + 1, dtype=np.int64)
+    np.cumsum(cut, out=packed_offsets[1:])
+    packed = np.empty(int(packed_offsets[-1]), dtype=values.dtype)
+    starts = offsets[documents]
 
-        def gather(start: int, end: int) -> None:
-            pieces = [
-                values[at : at + size]
-                for at, size in zip(starts[start:end].tolist(), cut[start:end].tolist(), strict=True)
-            ]
-            np.concatenate(pieces, out=packed[packed_offsets[start] : packed_offsets[end]])
+    def gather(start: int, end: int) -> None:
+        pieces = [
+            values[at : at + size]
+            for at, size in zip(starts[start:end].tolist(), cut[start:end].tolist(), strict=True)
+        ]
+        np.concatenate(pieces, out=packed[packed_offsets[start] : packed_offsets[end]])
 
-        _parallel(gather, len(documents), available_cpu_count())
-        table = pa.table(
-            {
-                "input_ids": _list_column(packed_offsets[row_offsets], packed, pa.from_numpy_dtype(packed.dtype)),
-                "seq_lengths": _list_column(row_offsets, cut.astype(np.int32), pa.int32()),
-            }
-        )
+    _parallel(gather, len(documents), _thread_count(config))
+    table = pa.table(
+        {
+            "input_ids": _list_column(packed_offsets[row_offsets], packed, pa.from_numpy_dtype(packed.dtype)),
+            "seq_lengths": _list_column(row_offsets, cut.astype(np.int32), pa.int32()),
+        }
+    )
+    logger.info(f"Packed the {split_name} split into {len(row_offsets) - 1} rows in bulk (bfd)")
     return Dataset(InMemoryTable(table), fingerprint=generate_random_fingerprint())

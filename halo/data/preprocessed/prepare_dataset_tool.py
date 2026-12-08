@@ -21,7 +21,7 @@ from halo.checkpoint.atomic import DISPLACED_SUFFIX, clear_staging_path
 from halo.data.collators.collator_rules import reject_unpackable_family
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS
 from halo.data.pipeline.coordinated_map import dataset_num_proc_override, ensure_cache_dir, scratch_dataset_maps
-from halo.data.preprocessed.bulk_text_bake import bulk_bake_requested, bulk_text_config_refusal
+from halo.data.preprocessed.bulk_text_bake import BULK_MAX_TEXT_BYTES, bulk_bake_requested, bulk_text_config_refusal
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.render_columns import reject_missing_render_column
@@ -114,38 +114,38 @@ def load_vlm_processor(config: PreprocessingConfig):
     return processor
 
 
-def start_input_read(args: PrepareDatasetArguments, config: PreprocessingConfig) -> Future[Dataset] | bool | None:
-    """How the bake loads a small local parquet input (:func:`in_memory_parquet_path`) under
-    ``HALO_BULK_GIGATOKEN_BAKE``: a bake the bulk raw-text path may take reads it into memory on a thread started now
-    (the Future), one it refuses through ``datasets`` (False). None without the variable, for any other input, a
-    ``test_size`` cut or a dry run: :func:`load_input_dataset` loads as it always does."""
-    if not bulk_bake_requested():
+def in_memory_input(args: PrepareDatasetArguments) -> str | None:
+    """The input :func:`load_input_dataset` reads into memory for the bulk raw-text path: under
+    ``HALO_BULK_GIGATOKEN_BAKE`` and without ``test_size``, a local parquet file whose decoded rows fit the bulk path's
+    text bound. None otherwise, when the input loads through ``datasets`` as it always did."""
+    if not bulk_bake_requested() or args.test_size:
         return None
-    path = in_memory_parquet_path(args.input)
-    if path is None or args.dry_run or args.test_size:
+    return in_memory_parquet_path(args.input, BULK_MAX_TEXT_BYTES)
+
+
+def start_input_read(args: PrepareDatasetArguments, config: PreprocessingConfig) -> Future[Dataset] | None:
+    """:func:`load_input_dataset`'s in-memory read, started on a thread so it overlaps the tokenizer load; None for a
+    dry run, a bake whose config the bulk path refuses, or an input not read into memory."""
+    if args.dry_run or bulk_text_config_refusal(config) is not None:
         return None
-    if bulk_text_config_refusal(config) is not None:
-        return False
+    path = in_memory_input(args)
+    if path is None:
+        return None
     executor = ThreadPoolExecutor(1, thread_name_prefix="input-read")
     read = executor.submit(read_parquet_in_memory, path)
     executor.shutdown(wait=False)
     return read
 
 
-def load_input_dataset(args: PrepareDatasetArguments, in_memory: Future[Dataset] | bool = True) -> DatasetDict:
-    """A DatasetDict with a ``train`` split, its test split cut by ``test_size`` when set. Under
-    ``HALO_BULK_GIGATOKEN_BAKE`` a small local parquet file without ``test_size`` is read into memory
-    (:func:`read_parquet_in_memory`) unless ``in_memory`` is False; a :func:`start_input_read` read stands for it."""
+def load_input_dataset(args: PrepareDatasetArguments, read: Future[Dataset] | None = None) -> DatasetDict:
+    """A DatasetDict with a ``train`` split, its test split cut by ``test_size`` when set. An
+    :func:`in_memory_input` is read into memory (:func:`read_parquet_in_memory`), by ``read`` when it was started
+    earlier."""
     logger.info(f"Loading dataset from {args.input}")
 
-    if isinstance(in_memory, Future):
-        dataset = DatasetDict({"train": in_memory.result()})
-    elif (
-        in_memory
-        and bulk_bake_requested()
-        and not args.test_size
-        and (path := in_memory_parquet_path(args.input)) is not None
-    ):
+    if read is not None:
+        dataset = DatasetDict({"train": read.result()})
+    elif (path := in_memory_input(args)) is not None:
         dataset = DatasetDict({"train": read_parquet_in_memory(path)})
     else:
         dataset = load_dataset_from_source(args.input)
@@ -323,8 +323,8 @@ def bake(
 def run_dataset_preparation(args: PrepareDatasetArguments, config: PreprocessingConfig) -> None:
     """Refused under a multi-process launch and while another run bakes the same output; a dry run stops after the
     summary. The destination is checked before the input loads; a local output is baked beside it and swapped in. Under
-    ``HALO_BULK_GIGATOKEN_BAKE``, a bake the bulk raw-text path may take reads a small local parquet input into memory
-    on a thread from the start, overlapping the model config and tokenizer loads."""
+    ``HALO_BULK_GIGATOKEN_BAKE``, a bake the bulk raw-text path may take starts its in-memory input read on a thread
+    once the lock is held, overlapping the tokenizer load."""
     state = PartialState()
     if state.num_processes > 1:
         # The publish does not coordinate: every rank would push one artifact to one S3 key, directory or Hub repo.
@@ -335,8 +335,6 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
 
     # Output-side classification: a bare "org/name" stays local; only an explicit hf:// uploads.
     output_type, output_bucket, output_key = parse_dataset_destination(args.output)
-
-    in_memory = start_input_read(args, config)
 
     if args.allow_cross_document_linear_attention and not config.pack_sequences:
         raise ValueError("--allow_cross_document_linear_attention needs --pack_sequences: only packed rows cross.")
@@ -381,12 +379,13 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             "and staged output. Wait for it to finish, or bake to another --output."
         )
     with held:
+        read = start_input_read(args, config)
         if output_type == "local":
             staged = stage_local_output(destination, args.overwrite)
         else:
             staged = stage_remote_output(output_type, output_key, scratch, args)
         tokenizer_or_processor = load_vlm_processor(config) if config.is_vlm else load_tokenizer(config)
-        dataset = load_input_dataset(args) if in_memory is None else load_input_dataset(args, in_memory)
+        dataset = load_input_dataset(args) if read is None else load_input_dataset(args, read)
         require_declared_columns(dataset, config, args.input)
         try:
             bake(dataset, tokenizer_or_processor, config, staged, scratch)

@@ -9,10 +9,10 @@ from datasets import Dataset, DatasetDict
 
 from halo.data.chat_render import resolve_final_turn_closers
 from halo.data.pipeline.coordinated_map import coordinated_pack, resolve_map_num_proc
-from halo.data.preprocessed.bulk_text_bake import bulk_bake_packed, bulk_text_refusal
+from halo.data.preprocessed.bulk_text_bake import bulk_bake_packed, bulk_text_path, bulk_tokenize
 from halo.data.preprocessed.metadata import PreprocessedDatasetMetadata, PreprocessingConfig, is_chat_bake
 from halo.data.preprocessed.shard_index import SHARD_INDEX_FILE, ShardIndex, ShardInfo, write_stamped_sidecar
-from halo.data.preprocessed.tokenization import resolve_label_eos_token_ids, tokenize_dataset, tokenize_vlm_dataset
+from halo.data.preprocessed.tokenization import resolve_label_eos_token_ids, tokenize_rows, tokenize_vlm_dataset
 from halo.data.sources.paths import METADATA_FILE, eval_split_name
 from halo.data.vlm_detection import carried_image_columns
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
@@ -125,17 +125,15 @@ def _tokenize_splits(
     config: PreprocessingConfig,
     eos_token_ids: frozenset[int] | None,
 ) -> dict[str, Dataset]:
-    tokenize = tokenize_vlm_dataset if config.is_vlm else tokenize_dataset
+    tokenize = tokenize_vlm_dataset if config.is_vlm else tokenize_rows
     tokenized = {}
     for split, split_data in splits.items():
         if split_data is None:
             continue
-        if (
-            config.pack_sequences
-            and config.packing_strategy == "bfd"
-            and bulk_text_refusal(split_data, tokenizer_or_processor, config) is None
-        ):
-            tokenized[split] = bulk_bake_packed(split_data, tokenizer_or_processor, config, split)
+        if not config.is_vlm and bulk_text_path(split_data, tokenizer_or_processor, config, split):
+            # A packed bulk split is packed bfd in bulk: the gate refuses any other strategy.
+            bake = bulk_bake_packed if config.pack_sequences else bulk_tokenize
+            tokenized[split] = bake(split_data, tokenizer_or_processor, config, split)
             continue
         rows = tokenize(split_data, tokenizer_or_processor, config, split, eos_token_ids=eos_token_ids)
         if config.pack_sequences:

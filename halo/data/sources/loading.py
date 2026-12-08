@@ -61,12 +61,8 @@ _DEFAULT_DATA_SEED = 42
 # Separates the ``conversation`` fallback from a declared column, the only one worth failing on.
 _UNDECLARED = object()
 
-# A local parquet file up to this size may be read into memory whole, for the bulk raw-text bake, which encodes from
-# memory; past it, and for every other source, the split loads through ``datasets``' own cache.
-IN_MEMORY_PARQUET_MAX_BYTES = 2 << 30
-
 # Each split :func:`read_parquet_in_memory` read, with the file it read: the per-row path loads that file again.
-_IN_MEMORY_PARQUET: "weakref.WeakKeyDictionary[Dataset, str]" = weakref.WeakKeyDictionary()
+_in_memory_parquet_paths: "weakref.WeakKeyDictionary[Dataset, str]" = weakref.WeakKeyDictionary()
 
 
 def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
@@ -115,12 +111,15 @@ def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
         raise ValueError(f"Unknown dataset source type: {source_type} for path: {path}")
 
 
-def in_memory_parquet_path(source: str) -> str | None:
-    """``source``'s file when it is a local parquet file :func:`read_parquet_in_memory` may read, else None."""
+def in_memory_parquet_path(source: str, max_bytes: int) -> str | None:
+    """``source``'s file when it is a local parquet file whose decoded rows (its footer's uncompressed row-group sizes)
+    hold at most ``max_bytes``, so :func:`read_parquet_in_memory` may read it whole; else None."""
     source_type, _bucket, key = parse_dataset_source(source)
     if source_type != "local" or data_file_builder(key) != "parquet" or not os.path.isfile(key):
         return None
-    return key if os.path.getsize(key) <= IN_MEMORY_PARQUET_MAX_BYTES else None
+    metadata = pq.ParquetFile(key).metadata
+    decoded = sum(metadata.row_group(group).total_byte_size for group in range(metadata.num_row_groups))
+    return key if decoded <= max_bytes else None
 
 
 def read_parquet_in_memory(path: str) -> Dataset:
@@ -128,14 +127,14 @@ def read_parquet_in_memory(path: str) -> Dataset:
     and features as ``load_dataset_from_source`` loads them. :func:`reload_in_memory_parquet` turns it back into that
     load for the per-row path."""
     dataset = Dataset(InMemoryTable(pq.read_table(path)), split=Split.TRAIN, fingerprint=generate_random_fingerprint())
-    _IN_MEMORY_PARQUET[dataset] = path
+    _in_memory_parquet_paths[dataset] = path
     return dataset
 
 
 def reload_in_memory_parquet(dataset: Dataset) -> Dataset:
     """``dataset``, or, for a split :func:`read_parquet_in_memory` read, the ``train`` split
     ``load_dataset_from_source`` loads from its file, so the per-row maps run on what they always ran on."""
-    path = _IN_MEMORY_PARQUET.get(dataset)
+    path = _in_memory_parquet_paths.get(dataset)
     if path is None:
         return dataset
     loaded = load_dataset_from_source(path)

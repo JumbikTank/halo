@@ -4,6 +4,7 @@ refusal, the variable unset among them, leaving the per-row path."""
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import replace
 from typing import Any
@@ -16,7 +17,7 @@ from datasets import Dataset
 from datasets.table import InMemoryTable
 from trl.data_utils import _pack_bfd
 
-from halo.data.preprocessed import bulk_text_bake, preparation, tokenization
+from halo.data.preprocessed import bulk_text_bake, preparation, prepare_dataset_tool, tokenization
 from halo.data.preprocessed.bulk_text_bake import (
     BULK_BAKE_ENV,
     bulk_text_refusal,
@@ -35,7 +36,7 @@ pytest.importorskip("gigatoken")
 
 _TOKENIZERS = (QWEN3_0_6B, NEMOTRON_3_5_LIGHTNING)
 # A local copy of the reference kit's pinned sample (``scripts/benchmarks/reference/preparation.py fetch``).
-_SAMPLE_ENV = "HALO_BULK_BAKE_SAMPLE"
+_SAMPLE_ENV = "HALO_TEST_BULK_BAKE_SAMPLE"
 _EDGE_TEXTS = [
     "The quick brown fox jumps over the lazy dog.",
     None,
@@ -84,11 +85,11 @@ def _config(name: str, **overrides) -> PreprocessingConfig:
 def _per_row(monkeypatch: pytest.MonkeyPatch) -> None:
     """Refuse the bulk path everywhere, so the bake runs its per-row maps."""
 
-    def refuse(*_args, **_kwargs) -> str:
-        return "the test asks for the per-row path"
+    def refuse(*_args, **_kwargs) -> bool:
+        return False
 
-    monkeypatch.setattr(tokenization, "bulk_text_refusal", refuse)
-    monkeypatch.setattr(preparation, "bulk_text_refusal", refuse)
+    monkeypatch.setattr(tokenization, "bulk_text_path", refuse)
+    monkeypatch.setattr(preparation, "bulk_text_path", refuse)
 
 
 def _rows(dataset: Dataset, columns: tuple[str, ...]) -> list[tuple]:
@@ -201,10 +202,14 @@ def _refused_by_config(knob: str, value) -> PreprocessingConfig:
         "selected_rows",
         "binary_text",
         "multi_rank",
+        "bfd_split",
     ],
 )
-def test_a_refused_split_takes_the_per_row_path(refusal: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Each refusal names itself and leaves the per-row map, which never reaches the bulk encoder."""
+def test_a_refused_split_takes_the_per_row_path(
+    refusal: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each refusal names itself and leaves the per-row map, which never reaches the bulk encoder; with the variable
+    set, the fallback is a WARNING naming the variable, the split and the refusal."""
     tokenizer = _tokenizer(QWEN3_0_6B)
     config = _config(QWEN3_0_6B, pack_sequences=True)
     dataset = Dataset.from_dict({"text": ["one document", "", "two documents"]})
@@ -224,17 +229,28 @@ def test_a_refused_split_takes_the_per_row_path(refusal: str, monkeypatch: pytes
         dataset = Dataset.from_dict({"text": [b"one document", b"two"]})
     elif refusal == "multi_rank":
         monkeypatch.setattr(bulk_text_bake, "is_multi_rank_run", lambda: True)
-    assert bulk_text_refusal(dataset, tokenizer, config) is not None
+    elif refusal == "bfd_split":
+        config = _config(QWEN3_0_6B, pack_sequences=True, packing_strategy="bfd_split")
+    reason = bulk_text_refusal(dataset, tokenizer, config)
+    assert reason is not None
 
     def never(*_args, **_kwargs):
         pytest.fail("a refused split reached the bulk path")
 
     monkeypatch.setattr(tokenization, "bulk_tokenize", never)
+    caplog.set_level(logging.DEBUG, logger=bulk_text_bake.__name__)
     if refusal == "binary_text":
         with pytest.raises(ValueError, match="Every example"):
             tokenize_dataset(dataset, tokenizer, config)
         return
     rows = tokenize_dataset(dataset, tokenizer, config)["input_ids"]
+    fallback = [record for record in caplog.records if record.name == bulk_text_bake.__name__]
+    assert len(fallback) == 1 and reason in fallback[0].getMessage(), fallback
+    if refusal == "unset":
+        assert fallback[0].levelno == logging.DEBUG
+    else:
+        assert fallback[0].levelno == logging.WARNING
+        assert f"{BULK_BAKE_ENV}=1, but the train split is tokenized row by row" in fallback[0].getMessage()
     texts = [text for text in dataset["text"] if text]
     expected = [ids + [tokenizer.eos_token_id] for ids in tokenizer(texts, add_special_tokens=False)["input_ids"]]
     assert rows == expected
@@ -267,7 +283,7 @@ def test_an_encoder_diverging_from_the_tokenizer_raises(monkeypatch: pytest.Monk
         tokenize_dataset(Dataset.from_dict({"text": ["some text"]}), tokenizer, _config(QWEN3_0_6B))
 
 
-def test_a_local_parquet_loads_in_memory_and_back_for_the_per_row_path(tmp_path) -> None:
+def test_a_local_parquet_loads_in_memory_and_back_for_the_per_row_path(tmp_path, monkeypatch) -> None:
     """The in-memory read writes no ``datasets`` cache and holds the rows the cached load holds; the per-row path
     loads the file again through ``datasets``, as it always did."""
     path = tmp_path / "sample.parquet"
@@ -275,13 +291,36 @@ def test_a_local_parquet_loads_in_memory_and_back_for_the_per_row_path(tmp_path)
     args = PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out"))
     loaded = load_input_dataset(args)["train"]
     assert loaded.cache_files == []
-    stock = load_input_dataset(args, in_memory=False)["train"]
+    monkeypatch.delenv(BULK_BAKE_ENV)
+    stock = load_input_dataset(args)["train"]
     reloaded = reload_in_memory_parquet(loaded)
     assert reloaded.cache_files
     for split in (loaded, reloaded):
         assert split.features == stock.features
         assert split.to_list() == stock.to_list()
     assert reload_in_memory_parquet(stock) is stock
+
+
+def test_a_parquet_past_the_text_bound_loads_through_datasets(tmp_path, monkeypatch) -> None:
+    """The in-memory read is bounded by the file's decoded size against the bulk path's text bound."""
+    monkeypatch.setattr(prepare_dataset_tool, "BULK_MAX_TEXT_BYTES", 16)
+    path = tmp_path / "sample.parquet"
+    pq.write_table(pa.table({"text": ["a document longer than sixteen bytes"]}), path)
+    loaded = load_input_dataset(PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out")))["train"]
+    assert loaded.cache_files
+
+
+def test_a_string_column_is_joined_as_large_string() -> None:
+    """Chunks of a ``string`` column join as ``large_string``, whose offsets hold past 2 GiB of text, sliced chunks
+    included."""
+    chunks = [pa.array(["ab", None, "cde"]), pa.array(["x", "", "yz", "w"]).slice(1, 3)]
+    dataset = Dataset(InMemoryTable(pa.table({"text": pa.chunked_array(chunks)})))
+    joined = bulk_text_bake._text_column(dataset, "text")
+    assert joined.type == pa.large_string()
+    assert joined.to_pylist() == ["ab", None, "cde", "", "yz", "w"]
+    filled = joined.fill_null("")
+    offsets = bulk_text_bake._string_offsets(filled)
+    assert offsets.tolist() == [0, 2, 2, 5, 5, 7, 8]
 
 
 def test_without_the_variable_a_local_parquet_loads_through_datasets(tmp_path, monkeypatch) -> None:
@@ -310,3 +349,7 @@ def test_bulk_bake_matches_the_per_row_bake_on_real_rows(name: str, monkeypatch:
     stock_packed = preprocess_dataset(dataset, tokenizer, config)["train"]
     columns = ("input_ids", "seq_lengths")
     assert _rows(bulk_packed, columns) == _rows(stock_packed, columns)
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

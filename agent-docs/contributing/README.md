@@ -291,6 +291,7 @@ cannot collide with them (the one exception is the server-side `VLLM_MODEL` belo
 
 | Var | Meaning |
 |---|---|
+| `HALO_TEST_BULK_BAKE_SAMPLE` | A local copy of the reference kit's pinned FineWeb-Edu sample (`scripts/benchmarks/reference/preparation.py fetch <out.parquet>`): `tests/cpu/data/test_bulk_text_bake.py` then compares the bulk and per-row bakes on its first 3,000 rows; unset, that test skips |
 | `HALO_TEST_MODEL` | Checkpoint of the suites that sweep architectures: the expert-LoRA, router `modules_to_save`, mixed merged-save and expert-LoRA reference suites (default gpt-oss-20b) and the dense self-distillation text suite (default Qwen3-0.6B) |
 | `HALO_TEST_EP` / `HALO_TEST_CP` / `HALO_TEST_TP` / `HALO_TEST_ETP` | Parallel size a sweep-capable suite builds its `ParallelismConfig` with (unset: the suite's default); the suffix spells the axis as the config does (`ep_size` / `cp_size` / `tp_size` / `expert_tp_size`) |
 | `HALO_TEST_ATTN` / `HALO_TEST_GC` / `HALO_TEST_REVISION` | Attention implementation, gradient checkpointing (default on) and hub revision for the suites that sweep them |
