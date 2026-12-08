@@ -33,7 +33,7 @@ Eight B300 GPUs on one node; about 13 minutes from an empty scratch root and HF 
 
 ## What it builds on
 
-<!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
+Halo's own `build_packed_rows` and segment markers. @Droptops' [opt-hf entry](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) packs Qwen offline GRPO batches the same way on H200 (published Dec 6). No code is reused from it. This change differs in three ways: it keeps the stock bf16 log-prob precision, it refuses MoE balancing and families whose attention reads row positions, and it ships isolation and float64 parity tests that include Muse Glimmer.
 
 ## Limits
 
