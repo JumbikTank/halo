@@ -9,7 +9,7 @@ update this file in the same commit as the manifest, and state no number here th
 - Model: meta-models/Muse-Glimmer-30B
 - Category (optimization tracks): async-rl
 - Reference row (optimization tracks): muse-glimmer-30b-offline-grpo-fsdp2
-- Best-use tracks: modal
+- Best-use tracks: modal, lovable
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/muse-offline-grpo
 
