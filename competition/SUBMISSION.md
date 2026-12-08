@@ -33,9 +33,11 @@ Eight B300 GPUs on one node; about 8 minutes from an empty scratch root and HF c
 
 <!-- Anyone else's published work you reused, with links, or "nothing". The same entries as builds_on. -->
 
+Nothing.
+
 ## Limits
 
-The path is enabled only for text Reward with BF16, FA4, grouped expert parallelism and native router balancing. The training loss trajectories are not bit-identical. Held-out reward accuracy and final checkpoint parity were not measured.
+The path is enabled only for text Reward with BF16, FA4, grouped expert parallelism and native router balancing. Base and head do not produce bit-identical loss trajectories after step 1, and neither does the base against itself from run to run; the head's per-step loss gaps stay within that base-to-base spread. Held-out reward accuracy and final checkpoint parity were not measured.
 
 ## Acknowledgment
 

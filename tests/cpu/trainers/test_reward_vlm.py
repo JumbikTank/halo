@@ -229,6 +229,11 @@ def _construct(processing_class, max_length=64, data_collator=None):
 
     def fake_reward_init(self, *args, **kwargs):
         captured.update(kwargs)
+        # What the base ctors leave for the GPT-OSS padding gate; neither stub is a GPT-OSS text Reward run.
+        self.args = SimpleNamespace(gradient_checkpointing=False, **vars(kwargs["args"]))
+        self.model = kwargs["model"]
+        self.data_collator = kwargs["data_collator"]
+        self.parallelism_config = None
 
     with (
         mock.patch.object(RewardTrainer, "__init__", fake_reward_init),

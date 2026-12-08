@@ -166,9 +166,10 @@ writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/gp
 artifacts:
   - competition/experiments/gptoss-reward-b300-clean-replay.json
   - competition/experiments/modal_gptoss_reward_clean.py
+  - competition/experiments/gpt-oss-20b-reward-ep8/result.json
 agents:             # coding agents used
   - {name: "Claude Code", model: "claude-opus-5-5"}
-notes: "Measured on one Modal 8xB300 node with the unmodified `compare.py run` of commit 362f4f635645abb2be2979ed155e0ee5a03918e3, checked out clean over the pinned base. The one environment change: the container's ephemeral port range was written to 32768-60999 before launch, so Halo's own port allocator admits torchrun under gVisor."
+notes: "Measured on one Modal 8xB300 node with the unmodified `compare.py run` of commit 362f4f635645abb2be2979ed155e0ee5a03918e3, checked out clean over the pinned base; competition/experiments/gpt-oss-20b-reward-ep8/result.json is that run's result.json, extracted from the receipt with `jq .reference`, and `compare.py report` on it prints section 3. Environment the Modal script set, identically for the base and head launches: the container's ephemeral port range written to 32768-60999 before launch (gVisor's default 16000-65535 is refused by Halo's own port allocator), EP_DISABLE_GIN=1, NCCL_SOCKET_IFNAME=lo, and HF_HOME, HALO_DATA_ROOT and PYTHONDONTWRITEBYTECODE=1 pointing caches and data at the container's scratch disk."
 limitations: "Scope: text Reward with BF16, FA4, grouped expert parallelism and native router balancing. No held-out accuracy or final checkpoint equality claim."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
