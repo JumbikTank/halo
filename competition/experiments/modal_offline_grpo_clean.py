@@ -35,17 +35,20 @@ class Target(NamedTuple):
     launch_timeout: int = 440
     # 2 only for the four long rows README names; competition/relaxed_repeats.py refuses any other row.
     repeats: int = REPEATS
+    # HALO_* switches put in front of run.command (README.md:218); the base ignores them.
+    env: tuple[tuple[str, str], ...] = ()
 
 
 TARGETS = {
     "qwen-grpo": Target(
-        "401576fa3115eee83f088eada10352670891d1ef",
+        "86a7a21bfed012d4ad4166972b57f03a816e8fbe",
         "Qwen/Qwen3-4B-Instruct-2507",
         "cdbee75f17c01a7cc42f958dc650907174af0554",
         "qwen3-4b-offline-grpo-1gpu",
-        "Offline GRPO: scoring padded rows as one padding-free row",
-        Path("/tmp/halo-grpo-unpad.bundle"),
+        "Offline GRPO: skipping activation recompute where the step fits in memory",
+        Path("/tmp/halo-qwen-v2.bundle"),
         gpus=1,
+        env=(("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE", "1"),),
     ),
     "muse-grpo": Target(
         "401576fa3115eee83f088eada10352670891d1ef",
@@ -133,6 +136,7 @@ def run_compare(name: str) -> dict:
         "PYTHONDONTWRITEBYTECODE": "1",
         "EP_DISABLE_GIN": "1",
         "NCCL_SOCKET_IFNAME": "lo",
+        **dict(target.env),
     }
     print(f"Candidate {target.head[:12]} over {BASE[:12]}; stock allocator picked {port}", flush=True)  # noqa: T201
     hub.snapshot_download(target.model, revision=target.revision, token=False, cache_dir=scratch / "hf" / "hub")
