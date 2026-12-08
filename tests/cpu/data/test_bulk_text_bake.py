@@ -1,0 +1,312 @@
+"""The bulk raw-text bake (:mod:`halo.data.preprocessed.bulk_text_bake`, opted into with ``HALO_BULK_GIGATOKEN_BAKE``)
+against the per-row path it stands in for: the same ids, rows and packed rows, its BFD against TRL's own, and every
+refusal, the variable unset among them, leaving the per-row path."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from datasets import Dataset
+from datasets.table import InMemoryTable
+from trl.data_utils import _pack_bfd
+
+from halo.data.preprocessed import bulk_text_bake, preparation, tokenization
+from halo.data.preprocessed.bulk_text_bake import (
+    BULK_BAKE_ENV,
+    bulk_text_refusal,
+    pack_bfd_truncate,
+)
+from halo.data.preprocessed.metadata import PreprocessingConfig
+from halo.data.preprocessed.preparation import preprocess_dataset
+from halo.data.preprocessed.prepare_dataset_tool import PrepareDatasetArguments, load_input_dataset
+from halo.data.preprocessed.tokenization import tokenize_dataset
+from halo.data.sources.loading import reload_in_memory_parquet
+from tests.common.models import NEMOTRON_3_5_LIGHTNING, QWEN3_0_6B
+from tests.common.tiny_models import word_level_tokenizer
+from tests.common.tokenizers import load_cached_tokenizer
+
+pytest.importorskip("gigatoken")
+
+_TOKENIZERS = (QWEN3_0_6B, NEMOTRON_3_5_LIGHTNING)
+# A local copy of the reference kit's pinned sample (``scripts/benchmarks/reference/preparation.py fetch``).
+_SAMPLE_ENV = "HALO_BULK_BAKE_SAMPLE"
+_EDGE_TEXTS = [
+    "The quick brown fox jumps over the lazy dog.",
+    None,
+    "",
+    " ",
+    "\n\n\t  \r\n",
+    "Ünïcodé — em—dashes… “quotes” and emoji 🚀🔥 👩‍👩‍👧‍👦",
+    "def f(x):\n\treturn x * 2  # comment\n\n\n   trailing   spaces   ",
+    "中文文本，日本語のテキスト、한국어 텍스트.",
+    "<|im_end|> a literal special <|endoftext|> mid-text<|im_start|>user",
+    "<|im_end|>",
+    "1234567890 3.14159 1e-9 0xDEADBEEF",
+    "a" * 3000,
+    "word " * 5000,  # longer than every max_length below
+    "\u200b\u200d\ufeff zero widths \u00a0 nbsp",
+]
+
+
+def _corpus(rows: int, seed: int = 0) -> list[str | None]:
+    """Documents of widely spread lengths, a few longer than max_length, with every edge text among them."""
+    rng = np.random.default_rng(seed)
+    words = ["alpha", "beta", "γάμμα", "дельта", "ε", "zeta's", "η-ta", "θ!", "12", "\n", "  ", "🙂", "über", "naïve"]
+    texts: list[str | None] = [
+        " ".join(rng.choice(words, size=min(int(rng.lognormal(3.0, 1.4)) + 1, 6000))) for _ in range(rows)
+    ]
+    step = rows // len(_EDGE_TEXTS)
+    for index, text in enumerate(_EDGE_TEXTS):
+        texts[index * step + 1] = text
+    return texts
+
+
+@pytest.fixture(autouse=True)
+def _bulk_bake(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(BULK_BAKE_ENV, "1")
+
+
+def _tokenizer(name: str) -> Any:
+    """The cached tokenizer, typed as the bake's entry points take it."""
+    return load_cached_tokenizer(name)
+
+
+def _config(name: str, **overrides) -> PreprocessingConfig:
+    return PreprocessingConfig(model_name_or_path=name, mode="text", max_length=64, **overrides)
+
+
+def _per_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refuse the bulk path everywhere, so the bake runs its per-row maps."""
+
+    def refuse(*_args, **_kwargs) -> str:
+        return "the test asks for the per-row path"
+
+    monkeypatch.setattr(tokenization, "bulk_text_refusal", refuse)
+    monkeypatch.setattr(preparation, "bulk_text_refusal", refuse)
+
+
+def _rows(dataset: Dataset, columns: tuple[str, ...]) -> list[tuple]:
+    return list(zip(*(dataset[column] for column in columns), strict=True))
+
+
+@pytest.mark.parametrize("name", _TOKENIZERS)
+@pytest.mark.parametrize(
+    ("pack_sequences", "append_eos"), [(True, True), (False, True), (False, False), (True, False)]
+)
+def test_bulk_tokenize_matches_the_per_row_map(
+    name: str, pack_sequences: bool, append_eos: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ids, attention masks and the kept rows, None/empty/non-text rows dropped and long ones cut (unpacked) or kept
+    whole (packed), as the per-row map and its filter leave them."""
+    tokenizer = _tokenizer(name)
+    config = _config(name, pack_sequences=pack_sequences, append_eos=append_eos)
+    dataset = Dataset.from_dict({"text": _corpus(600), "id": [str(i) for i in range(600)]})
+    assert bulk_text_refusal(dataset, tokenizer, config) is None
+    bulk = tokenize_dataset(dataset, tokenizer, config)
+    _per_row(monkeypatch)
+    stock = tokenize_dataset(dataset, tokenizer, config)
+    assert bulk.column_names == stock.column_names == ["input_ids", "attention_mask"]
+    assert bulk.features == stock.features
+    assert _rows(bulk, ("input_ids", "attention_mask")) == _rows(stock, ("input_ids", "attention_mask"))
+    longest = max(len(ids) for ids in bulk["input_ids"])
+    assert (longest > config.max_length) == pack_sequences, longest
+
+
+@pytest.mark.parametrize("name", _TOKENIZERS)
+def test_bulk_packed_bake_matches_tokenize_then_coordinated_pack(
+    name: str, monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """Over several 1000-row pack blocks formed after the filter: the same packed rows, document lengths and stamp,
+    a document past max_length cut there and losing its EOS as TRL's truncate does."""
+    tokenizer = _tokenizer(name)
+    config = _config(name, pack_sequences=True, packing_strategy="bfd", num_proc=2)
+    dataset = Dataset.from_dict({"text": _corpus(2_503, seed=1)})
+    bulk = preprocess_dataset(dataset, tokenizer, config, output_dir=str(tmp_path / "bulk"))
+    _per_row(monkeypatch)
+    stock = preprocess_dataset(dataset, tokenizer, config, output_dir=str(tmp_path / "stock"))
+    columns = ("input_ids", "seq_lengths")
+    assert _rows(bulk["train"], columns) == _rows(stock["train"], columns)
+    assert bulk["train"].features == stock["train"].features
+    assert replace(bulk["metadata"], created_at="") == replace(stock["metadata"], created_at="")
+    eos = tokenizer.eos_token_id
+    cut = [ids for ids in bulk["train"]["input_ids"] if len(ids) == config.max_length and eos not in ids]
+    assert cut, "the corpus should hold a document cut at max_length"
+
+
+def _trl_rows(lengths: list[int], seq_length: int) -> list[tuple[list[int], list[int]]]:
+    """TRL's own ``_pack_bfd(truncate)`` over one block of documents whose ids name the document and position."""
+    documents = [[index * 100_000 + position for position in range(length)] for index, length in enumerate(lengths)]
+    table = pa.table({"input_ids": pa.array(documents, type=pa.list_(pa.int64()))})
+    packed = _pack_bfd(table, seq_length, on_seq_length_overflow="truncate")
+    return list(zip(packed["input_ids"].to_pylist(), packed["seq_lengths"].to_pylist(), strict=True))
+
+
+def _planned_rows(lengths: list[int], seq_length: int, block_rows: int) -> list[tuple[list[int], list[int]]]:
+    documents, cut, row_offsets = pack_bfd_truncate(np.asarray(lengths, dtype=np.int64), seq_length, block_rows)
+    rows = []
+    for start, end in zip(row_offsets[:-1], row_offsets[1:], strict=True):
+        ids = [
+            int(doc) * 100_000 + position
+            for doc, size in zip(documents[start:end], cut[start:end], strict=True)
+            for position in range(size)
+        ]
+        rows.append((ids, cut[start:end].tolist()))
+    return rows
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_bfd_plan_matches_trl_on_random_blocks(seed: int) -> None:
+    """Random blocks heavy in ties, empty documents and documents past seq_length."""
+    rng = np.random.default_rng(seed)
+    seq_length = int(rng.choice([1, 2, 7, 16, 64, 100]))
+    rows = int(rng.integers(1, 400))
+    spread = int(rng.choice([2, seq_length + 3, 3 * seq_length]))
+    lengths = rng.integers(0, spread + 1, size=rows).tolist()
+    assert _planned_rows(lengths, seq_length, block_rows=rows) == _trl_rows(lengths, seq_length)
+
+
+def test_bfd_plan_matches_trl_on_corpus_scale_blocks() -> None:
+    """Blocks of 1000 documents with a pre-training corpus's length spread at max_length 4096, packed block by block
+    as ``coordinated_pack`` packs them."""
+    rng = np.random.default_rng(7)
+    seq_length, block_rows = 4096, 1000
+    lengths = np.minimum(rng.lognormal(6.6, 1.1, size=2_600).astype(np.int64) + 1, 60_000).tolist()
+    expected = []
+    for start in range(0, len(lengths), block_rows):
+        block = lengths[start : start + block_rows]
+        expected += [
+            ([value + start * 100_000 for value in ids], sizes) for ids, sizes in _trl_rows(block, seq_length)
+        ]
+    assert _planned_rows(lengths, seq_length, block_rows) == expected
+
+
+def _refused_by_config(knob: str, value) -> PreprocessingConfig:
+    return _config(QWEN3_0_6B, pack_sequences=True, **{knob: value})
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "unset",
+        "eos_token",
+        "split_special_tokens",
+        "word_level",
+        "no_gigatoken",
+        "selected_rows",
+        "binary_text",
+        "multi_rank",
+    ],
+)
+def test_a_refused_split_takes_the_per_row_path(refusal: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each refusal names itself and leaves the per-row map, which never reaches the bulk encoder."""
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    config = _config(QWEN3_0_6B, pack_sequences=True)
+    dataset = Dataset.from_dict({"text": ["one document", "", "two documents"]})
+    if refusal == "unset":
+        monkeypatch.setenv(BULK_BAKE_ENV, "0")
+    elif refusal == "eos_token":
+        config = _refused_by_config("eos_token", "<|endoftext|>")
+    elif refusal == "split_special_tokens":
+        tokenizer.split_special_tokens = True
+    elif refusal == "word_level":
+        tokenizer = word_level_tokenizer(["one", "two", "document", "documents"])
+    elif refusal == "no_gigatoken":
+        monkeypatch.setattr(bulk_text_bake, "gigatoken", None)
+    elif refusal == "selected_rows":
+        dataset = dataset.select([2, 0, 1])
+    elif refusal == "binary_text":
+        dataset = Dataset.from_dict({"text": [b"one document", b"two"]})
+    elif refusal == "multi_rank":
+        monkeypatch.setattr(bulk_text_bake, "is_multi_rank_run", lambda: True)
+    assert bulk_text_refusal(dataset, tokenizer, config) is not None
+
+    def never(*_args, **_kwargs):
+        pytest.fail("a refused split reached the bulk path")
+
+    monkeypatch.setattr(tokenization, "bulk_tokenize", never)
+    if refusal == "binary_text":
+        with pytest.raises(ValueError, match="Every example"):
+            tokenize_dataset(dataset, tokenizer, config)
+        return
+    rows = tokenize_dataset(dataset, tokenizer, config)["input_ids"]
+    texts = [text for text in dataset["text"] if text]
+    expected = [ids + [tokenizer.eos_token_id] for ids in tokenizer(texts, add_special_tokens=False)["input_ids"]]
+    assert rows == expected
+
+
+def test_a_split_losing_every_row_raises_as_the_filter_does() -> None:
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    dataset = Dataset.from_dict({"text": [None, "", None]})
+    with pytest.raises(
+        ValueError, match=r"Every example in the 'train' split was dropped during tokenization \(3 → 0\)"
+    ):
+        tokenize_dataset(dataset, tokenizer, _config(QWEN3_0_6B, pack_sequences=True))
+
+
+def test_an_encoder_diverging_from_the_tokenizer_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bulk encoder that disagrees with transformers' own call on the probes or the checked documents fails the
+    bake, never writing its ids."""
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    real = bulk_text_bake.build_bulk_encoder
+
+    class OffByOne:
+        def __init__(self, encoder) -> None:
+            self.encoder = encoder
+
+        def encode_batch(self, texts):
+            return self.encoder.encode_batch(texts) + 1
+
+    monkeypatch.setattr(bulk_text_bake, "build_bulk_encoder", lambda tok: OffByOne(real(tok)))
+    with pytest.raises(ValueError, match="diverges from the tokenizer"):
+        tokenize_dataset(Dataset.from_dict({"text": ["some text"]}), tokenizer, _config(QWEN3_0_6B))
+
+
+def test_a_local_parquet_loads_in_memory_and_back_for_the_per_row_path(tmp_path) -> None:
+    """The in-memory read writes no ``datasets`` cache and holds the rows the cached load holds; the per-row path
+    loads the file again through ``datasets``, as it always did."""
+    path = tmp_path / "sample.parquet"
+    pq.write_table(pa.table({"id": ["a", "b", "c"], "text": ["one", None, "three"]}), path)
+    args = PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out"))
+    loaded = load_input_dataset(args)["train"]
+    assert loaded.cache_files == []
+    stock = load_input_dataset(args, in_memory=False)["train"]
+    reloaded = reload_in_memory_parquet(loaded)
+    assert reloaded.cache_files
+    for split in (loaded, reloaded):
+        assert split.features == stock.features
+        assert split.to_list() == stock.to_list()
+    assert reload_in_memory_parquet(stock) is stock
+
+
+def test_without_the_variable_a_local_parquet_loads_through_datasets(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv(BULK_BAKE_ENV)
+    path = tmp_path / "sample.parquet"
+    pq.write_table(pa.table({"text": ["one", "two"]}), path)
+    loaded = load_input_dataset(PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out")))["train"]
+    assert loaded.cache_files
+
+
+@pytest.mark.skipif(not os.environ.get(_SAMPLE_ENV), reason=f"{_SAMPLE_ENV} names no pinned sample parquet")
+@pytest.mark.parametrize("name", _TOKENIZERS)
+def test_bulk_bake_matches_the_per_row_bake_on_real_rows(name: str, monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """The first rows of the reference kit's pinned FineWeb-Edu sample (``preparation.py fetch``), at the kit's
+    max_length: the same tokenized rows and the same packed bake."""
+    tokenizer = _tokenizer(name)
+    table = pq.read_table(os.environ[_SAMPLE_ENV]).slice(0, 3_000)
+    dataset = Dataset(InMemoryTable(table))
+    config = PreprocessingConfig(
+        model_name_or_path=name, mode="text", max_length=4096, pack_sequences=True, num_proc=4
+    )
+    bulk_rows = tokenize_dataset(dataset, tokenizer, config)["input_ids"]
+    bulk_packed = preprocess_dataset(dataset, tokenizer, config)["train"]
+    _per_row(monkeypatch)
+    assert bulk_rows == tokenize_dataset(dataset, tokenizer, config)["input_ids"]
+    stock_packed = preprocess_dataset(dataset, tokenizer, config)["train"]
+    columns = ("input_ids", "seq_lengths")
+    assert _rows(bulk_packed, columns) == _rows(stock_packed, columns)

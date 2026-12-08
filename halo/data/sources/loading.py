@@ -3,9 +3,13 @@
 import hashlib
 import os
 import pickle
+import weakref
 from collections.abc import Mapping
 
-from datasets import Dataset, DatasetDict, concatenate_datasets, load_dataset, load_from_disk
+import pyarrow.parquet as pq
+from datasets import Dataset, DatasetDict, Split, concatenate_datasets, load_dataset, load_from_disk
+from datasets.fingerprint import generate_random_fingerprint
+from datasets.table import InMemoryTable
 
 from halo.data.pipeline.coordinated_map import datasets_cache_dir, run_load_rank_first
 from halo.data.pipeline.map_cache_key import stamp_cache_key
@@ -57,6 +61,13 @@ _DEFAULT_DATA_SEED = 42
 # Separates the ``conversation`` fallback from a declared column, the only one worth failing on.
 _UNDECLARED = object()
 
+# A local parquet file up to this size may be read into memory whole, for the bulk raw-text bake, which encodes from
+# memory; past it, and for every other source, the split loads through ``datasets``' own cache.
+IN_MEMORY_PARQUET_MAX_BYTES = 2 << 30
+
+# Each split :func:`read_parquet_in_memory` read, with the file it read: the per-row path loads that file again.
+_IN_MEMORY_PARQUET: "weakref.WeakKeyDictionary[Dataset, str]" = weakref.WeakKeyDictionary()
+
 
 def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
     """S3 URI, Hub (``id:config`` suffix) or local path, auto-detected."""
@@ -102,6 +113,34 @@ def load_dataset_from_source(path: str) -> Dataset | DatasetDict:
 
     else:
         raise ValueError(f"Unknown dataset source type: {source_type} for path: {path}")
+
+
+def in_memory_parquet_path(source: str) -> str | None:
+    """``source``'s file when it is a local parquet file :func:`read_parquet_in_memory` may read, else None."""
+    source_type, _bucket, key = parse_dataset_source(source)
+    if source_type != "local" or data_file_builder(key) != "parquet" or not os.path.isfile(key):
+        return None
+    return key if os.path.getsize(key) <= IN_MEMORY_PARQUET_MAX_BYTES else None
+
+
+def read_parquet_in_memory(path: str) -> Dataset:
+    """The local parquet file ``path`` as an in-memory ``train`` split, writing no ``datasets`` cache: rows, columns
+    and features as ``load_dataset_from_source`` loads them. :func:`reload_in_memory_parquet` turns it back into that
+    load for the per-row path."""
+    dataset = Dataset(InMemoryTable(pq.read_table(path)), split=Split.TRAIN, fingerprint=generate_random_fingerprint())
+    _IN_MEMORY_PARQUET[dataset] = path
+    return dataset
+
+
+def reload_in_memory_parquet(dataset: Dataset) -> Dataset:
+    """``dataset``, or, for a split :func:`read_parquet_in_memory` read, the ``train`` split
+    ``load_dataset_from_source`` loads from its file, so the per-row maps run on what they always ran on."""
+    path = _IN_MEMORY_PARQUET.get(dataset)
+    if path is None:
+        return dataset
+    loaded = load_dataset_from_source(path)
+    assert isinstance(loaded, DatasetDict)  # a data file loads as its splits
+    return loaded["train"]
 
 
 def load_dataset_split(source: str, *, split: str, config: str | None = None) -> Dataset:
