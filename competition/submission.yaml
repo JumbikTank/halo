@@ -31,10 +31,10 @@ track: "opt-gemma"
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Gemma 4 Reward skips unnecessary expert dispatch for padding"
+title: "Gemma 4 Reward scores padded pairs as one padding-free row"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: "Reduce expert work and communication on the same Bradley-Terry inputs and training objective."
+description: "Flatten right-padded text Reward pairs into one packed row with per-document positions, so the whole decoder skips padding; same pairs, pooling and Bradley-Terry objective."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -58,7 +58,7 @@ run:
   config: "scripts/benchmarks/reference/configs/gemma4-26b-a4b-reward-ep8.yaml"
   gpus: 8
   hardware: "B300"
-  minutes: null     # how long the command takes on that hardware
+  minutes: 4        # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -72,23 +72,23 @@ result:
   unit: tokens/s/GPU
   repeats: 3
   seed: 42
-  baseline: 4573.8
-  value: 5370.5
+  baseline: 4549.0
+  value: 9698.1
   conditions: 'reference row gemma4-26b-a4b-reward-ep8 (scripts/benchmarks/reference/rows.yaml), 100 steps, one discarded
     warm-up launch per side per point, 3 interleaved repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b, gain
-    1.1742 (+17.42%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted as 1.0
-    (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, order, data. None of these checks
-    can see the optimizer update, so read the diff for any change to what a training step computes after step 1. Peak allocated
-    GiB, base/head: seq 4k, batch 4 197.3/161.2. Median seconds from launch to the end of step 1, base/head: seq 4k, batch
-    4 129.5/132.4. Median seconds from launch to the start of the measured window, base/head: seq 4k, batch 4 136.4/138.4.
+    2.1319 (+113.19%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted as
+    1.0 (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, order, data. None of these
+    checks can see the optimizer update, so read the diff for any change to what a training step computes after step 1. Peak
+    allocated GiB, base/head: seq 4k, batch 4 198.0/104.4. Median seconds from launch to the end of step 1, base/head: seq
+    4k, batch 4 131.1/132.3. Median seconds from launch to the start of the measured window, base/head: seq 4k, batch 4 138.0/135.7.
     Step-1 gradient norm, the base''s median and range and the head''s median, printed and not judged: seq 4k, batch 4 943.0
-    (943.0 to 943.0)/943.0. The update record, printed and not judged: the fewest parameters an optimizer step ran over while
-    they held a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 4k,
-    batch 4 628/628, as the first base repeat.'
+    (943.0 to 943.0)/1,545.6. The update record, printed and not judged: the fewest parameters an optimizer step ran over
+    while they held a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq
+    4k, batch 4 628/628, as the first base repeat.'
   points:
   - label: seq 4k, batch 4
-    baseline: 4573.8
-    value: 5370.5
+    baseline: 4549.0
+    value: 9698.1
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -165,11 +165,12 @@ writeup: ""         # address of your writeup on your HuggingFace Space or on Lo
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts:
-  - competition/experiments/gemma-reward-b300-reference-result.json
-  - competition/experiments/gemma-reward-b300-three-pair.json
+  - competition/experiments/gemma-reward-b300-clean-replay.json
+  - competition/experiments/gemma-reward-b300-parity.json
+  - competition/experiments/modal_gemma_reward_clean.py
 agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: "Measured on Modal. Both arms used the same loopback rendezvous adapter; the reference kit and config files were unmodified. The head was a two-source-file overlay of the pinned base, recorded in the run receipt."
-limitations: "Enabled only for supported text Reward batches with BF16 grouped expert parallelism. No held-out model-quality claims."
+notes: "Measured on one Modal 8xB300 node with the unmodified `compare.py run` of commit ef4f62cb766ae493f1e4f9bb9a4af60103f73516, checked out clean over the pinned base. The one environment change: the container's ephemeral port range was written to 32768-60999 before launch, so Halo's own port allocator admits torchrun under gVisor. gemma-reward-b300-parity.json is a one-B300 check on the pinned checkpoint: padded and flattened scores and gradients in fp32, document isolation, attention paths and MoE routes in bf16."
+limitations: "Enabled only for text Reward on Gemma 4 with TRL's preference collator, the sdpa_flex_sliding backend, no MoE balancing and no tensor, context or pipeline split. bf16 runs are not bit-identical to the base: the packed row runs other attention and GEMM shapes, which flip MoE top-k routes as often as swapping the stock path's attention kernel does. In fp32 the two paths agree."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

@@ -15,11 +15,17 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Padded tokens in a text-only Reward batch do not contribute to its Bradley-Terry score, but Halo still sent them to experts. The change masks those routes before expert dispatch. Where padding was the only work a sender gave an expert bank, one original route stays so the bank still receives its zero-gradient optimizer update.
+Gemma 4 Reward batches are about half padding, and Halo ran the whole decoder over it: every expert, dense layer and attention row. On text Reward training with TRL's preference collator, `DistributedRewardTrainer` now flattens the right-padded pairs into one row of real tokens, with positions that restart for each pair. The model then builds a per-pair causal mask and Halo's `sdpa_flex_sliding` serves it with block-sparse Flex on sliding layers and per-document attention on global ones. The score is read at each pair's last non-pad token, as the stock head pools it. The path switches itself off where padding could still matter: MoE balancing statistics, tensor, context or pipeline splits, or another attention backend.
 
 ## Result
 
-At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, the median rose from 4,573.8 to 5,370.5 attended tokens/s/GPU (+17.42%). Peak allocated memory fell from 197.3 to 161.2 GiB per GPU. All three interleaved pairs used 100 steps and seed 42. The stock kit passed all checks on every repeat, and its optimizer-participation records matched.
+At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 4,549.0 to 9,698.1 tokens/s/GPU (2.132×, +113.19%). Peak allocated memory fell from 198.0 to 104.4 GiB per GPU. All three interleaved pairs used 100 steps and seed 42, and every reference check passed on every repeat.
+
+The bf16 loss trajectory is not bit-identical: step-1 loss is 1.512 on every base launch and 1.462 on every head launch. A one-B300 check on the pinned checkpoint (`gemma-reward-b300-parity.json`) traces this to bf16 noise amplified by MoE routing:
+
+- In fp32, padded and flattened scores agree within 0.026, and their non-expert gradients have cosine 1.0000.
+- Changing one pair leaves every other pair's flattened score bit-identical.
+- Swapping only the stock path's attention kernel for plain SDPA moves its bf16 loss by as much (0.15–2.50, against 0.19–1.94 for flattening). It also flips as many expert routes: 20–25% of real tokens on average over layers, against 19–23%.
 
 ## How to reproduce
 
@@ -27,7 +33,7 @@ At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, the median rose fro
 python scripts/benchmarks/reference/compare.py measure gemma4-26b-a4b-reward-ep8 --point 4096x4
 ```
 
-<!-- GPUs it needs, the GPU type you measured on, and how many minutes it takes. -->
+Eight B300 GPUs on one node; one launch takes about 4 minutes once the weights are cached.
 
 ## What it builds on
 
@@ -35,7 +41,7 @@ python scripts/benchmarks/reference/compare.py measure gemma4-26b-a4b-reward-ep8
 
 ## Limits
 
-The path is enabled only for the stock text Reward collator with BF16 grouped expert parallelism, no router balancing and no gradient checkpointing. This measures throughput and memory, not held-out reward accuracy. The loss trajectories are not bit-identical.
+Enabled only for text Reward on Gemma 4 with TRL's preference collator, `sdpa_flex_sliding`, no MoE balancing and no tensor, context or pipeline split. This measures throughput and memory, not held-out reward accuracy, and bf16 runs are not bit-identical to the base.
 
 ## Acknowledgment
 
