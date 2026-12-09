@@ -89,14 +89,38 @@ def padded_rows_refusal(config, parallelism_config) -> str | None:
     """Why the full-logits loss forward keeps a micro-batch's padded rows; ``None`` when it scores their real tokens as
     one row instead, each row a document restarting at position 0 and kept apart by the flash varlen set: the kernel
     the padded batch's flash forward reaches after unpadding, over the same documents."""
+    if (refused := _split_refusal(parallelism_config)) is not None:
+        return refused
+    attn_impl = effective_attn_implementation(config)
+    if not is_flash_attn_implementation(attn_impl):
+        return f"attn_implementation={attn_impl!r} reads no varlen document boundaries"
+    return _model_refusal(config)
+
+
+def padded_attn_for_flattened_rows(
+    requested: str | None, pinned: str | None, checkpoint_config, parallelism_config, *, full_logits: bool
+) -> str | None:
+    """``None``, the loader's flash pick (FA3 on Hopper), in place of ``requested`` where that is the padded-batch
+    default SDPA (taken off Blackwell), the run pins no attention, it scores full logits, and :func:`padded_rows_refusal`
+    admits ``checkpoint_config`` but for its attention: SDPA reads no varlen boundaries, so it would keep every
+    micro-batch padded. Otherwise ``requested``."""
+    if requested != "sdpa" or pinned is not None or not full_logits:
+        return requested
+    if _split_refusal(parallelism_config) is not None or _model_refusal(checkpoint_config) is not None:
+        return requested
+    return None
+
+
+def _split_refusal(parallelism_config) -> str | None:
     pc = parallelism_config
     if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
         return "tensor, context or pipeline parallelism splits the rows"
     if pc.lowp.enabled:
         return "low-precision kernels are unchecked on a flattened row"
-    attn_impl = effective_attn_implementation(config)
-    if not is_flash_attn_implementation(attn_impl):
-        return f"attn_implementation={attn_impl!r} reads no varlen document boundaries"
+    return None
+
+
+def _model_refusal(config) -> str | None:
     if attention_reads_row_positions(config):
         return "its attention reads a token's row index"
     if (
