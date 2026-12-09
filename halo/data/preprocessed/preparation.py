@@ -130,10 +130,14 @@ def _tokenize_splits(
     for split, split_data in splits.items():
         if split_data is None:
             continue
-        if not config.is_vlm and bulk_text_path(split_data, tokenizer_or_processor, config, split):
-            # A packed bulk split is packed bfd in bulk: the gate refuses any other strategy.
-            bake = bulk_bake_packed if config.pack_sequences else bulk_tokenize
-            tokenized[split] = bake(split_data, tokenizer_or_processor, config, split)
+        encoder = None if config.is_vlm else bulk_text_path(split_data, tokenizer_or_processor, config, split)
+        # A packed bulk split is packed bfd in bulk: the gate refuses any other strategy.
+        bake = bulk_bake_packed if config.pack_sequences else bulk_tokenize
+        if (
+            encoder is not None
+            and (bulk := bake(split_data, tokenizer_or_processor, encoder, config, split)) is not None
+        ):
+            tokenized[split] = bulk
             continue
         rows = tokenize(split_data, tokenizer_or_processor, config, split, eos_token_ids=eos_token_ids)
         if config.pack_sequences:

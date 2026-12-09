@@ -15,6 +15,11 @@ import pyarrow.parquet as pq
 import pytest
 from datasets import Dataset
 from datasets.table import InMemoryTable
+from tokenizers import Tokenizer
+from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+from tokenizers.models import BPE
+from tokenizers.pre_tokenizers import ByteLevel
+from transformers import PreTrainedTokenizerFast
 from trl.data_utils import _pack_bfd
 
 from halo.data.preprocessed import bulk_text_bake, preparation, prepare_dataset_tool, tokenization
@@ -85,8 +90,8 @@ def _config(name: str, **overrides) -> PreprocessingConfig:
 def _per_row(monkeypatch: pytest.MonkeyPatch) -> None:
     """Refuse the bulk path everywhere, so the bake runs its per-row maps."""
 
-    def refuse(*_args, **_kwargs) -> bool:
-        return False
+    def refuse(*_args, **_kwargs) -> None:
+        return None
 
     monkeypatch.setattr(tokenization, "bulk_text_path", refuse)
     monkeypatch.setattr(preparation, "bulk_text_path", refuse)
@@ -265,9 +270,19 @@ def test_a_split_losing_every_row_raises_as_the_filter_does() -> None:
         tokenize_dataset(dataset, tokenizer, _config(QWEN3_0_6B, pack_sequences=True))
 
 
-def test_an_encoder_diverging_from_the_tokenizer_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A bulk encoder that disagrees with transformers' own call on the probes or the checked documents fails the
-    bake, never writing its ids."""
+def _fallback_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == bulk_text_bake.__name__ and record.levelno == logging.WARNING
+    ]
+
+
+def test_an_encoder_diverging_from_the_tokenizer_takes_the_per_row_path(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path
+) -> None:
+    """A bulk encoder that disagrees with transformers' own call on the probes or the checked documents never writes
+    its ids: the split is baked row by row, unpacked or packed, with the fallback WARNING naming the divergence."""
     tokenizer = _tokenizer(QWEN3_0_6B)
     real = bulk_text_bake.build_bulk_encoder
 
@@ -278,9 +293,52 @@ def test_an_encoder_diverging_from_the_tokenizer_raises(monkeypatch: pytest.Monk
         def encode_batch(self, texts):
             return self.encoder.encode_batch(texts) + 1
 
+    dataset = Dataset.from_dict({"text": ["some text", "more text"]})
+    config = _config(QWEN3_0_6B, pack_sequences=True)
+    caplog.set_level(logging.WARNING, logger=bulk_text_bake.__name__)
     monkeypatch.setattr(bulk_text_bake, "build_bulk_encoder", lambda tok: OffByOne(real(tok)))
-    with pytest.raises(ValueError, match="diverges from the tokenizer"):
-        tokenize_dataset(Dataset.from_dict({"text": ["some text"]}), tokenizer, _config(QWEN3_0_6B))
+    rows = tokenize_dataset(dataset, tokenizer, _config(QWEN3_0_6B))
+    packed = preprocess_dataset(dataset, tokenizer, config, output_dir=str(tmp_path / "bulk"))
+    fallback = _fallback_warnings(caplog)
+    assert len(fallback) == 2 and all("row by row: the bulk encoder" in message for message in fallback), fallback
+    assert all("diverges from the tokenizer" in message for message in fallback), fallback
+    _per_row(monkeypatch)
+    assert rows.to_dict() == tokenize_dataset(dataset, tokenizer, _config(QWEN3_0_6B)).to_dict()
+    stock = preprocess_dataset(dataset, tokenizer, config, output_dir=str(tmp_path / "stock"))
+    assert packed["train"].to_dict() == stock["train"].to_dict()
+
+
+def _byte_level_bpe_missing_a_byte() -> PreTrainedTokenizerFast:
+    """A byte-level BPE whose vocab lacks the NUL byte's symbol, as BLOOM's, Falcon's and StarCoder2's lack bytes:
+    Halo's gate admits it and transformers encodes text without NUL, but gigatoken 0.9.0 cannot load it."""
+    symbols = sorted(set(ByteLevel.alphabet()) - {"Ā"})  # "Ā" stands for byte 0x00 in the byte-level alphabet
+    backend = Tokenizer(BPE(vocab={symbol: index for index, symbol in enumerate(symbols)}, merges=[]))
+    backend.pre_tokenizer = ByteLevel(add_prefix_space=False)
+    backend.decoder = ByteLevelDecoder()
+    return PreTrainedTokenizerFast(tokenizer_object=backend, eos_token="<|endoftext|>")
+
+
+@pytest.mark.parametrize("pack_sequences", [False, True])
+def test_a_tokenizer_gigatoken_cannot_load_takes_the_per_row_path(
+    pack_sequences: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path
+) -> None:
+    """An admitted tokenizer gigatoken refuses to load bakes row by row, tokenized and baked, with the fallback
+    WARNING naming gigatoken's refusal, instead of failing a bake the per-row path runs."""
+    tokenizer = _byte_level_bpe_missing_a_byte()
+    config = _config("byte-level-bpe-missing-a-byte", pack_sequences=pack_sequences)
+    dataset = Dataset.from_dict({"text": _corpus(300)})
+    assert bulk_text_refusal(dataset, tokenizer, config) is None
+    caplog.set_level(logging.WARNING, logger=bulk_text_bake.__name__)
+    rows = tokenize_dataset(dataset, tokenizer, config)
+    baked = preprocess_dataset(dataset, tokenizer, config, output_dir=str(tmp_path / "bulk"))
+    fallback = _fallback_warnings(caplog)
+    refusal = "the train split is tokenized row by row: gigatoken cannot load the tokenizer (Byte remapping failed"
+    assert len(fallback) == 2 and all(refusal in message for message in fallback), fallback
+    _per_row(monkeypatch)
+    assert rows.to_dict() == tokenize_dataset(dataset, tokenizer, config).to_dict()
+    stock = preprocess_dataset(dataset, tokenizer, config, output_dir=str(tmp_path / "stock"))
+    assert baked["train"].to_dict() == stock["train"].to_dict()
+    assert replace(baked["metadata"], created_at="") == replace(stock["metadata"], created_at="")
 
 
 def test_a_local_parquet_loads_in_memory_and_back_for_the_per_row_path(tmp_path, monkeypatch) -> None:
