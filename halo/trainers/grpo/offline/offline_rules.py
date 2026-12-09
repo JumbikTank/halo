@@ -97,18 +97,10 @@ def padded_rows_refusal(config, parallelism_config) -> str | None:
     return _model_refusal(config)
 
 
-def padded_attn_for_flattened_rows(
-    requested: str | None, pinned: str | None, checkpoint_config, parallelism_config, *, full_logits: bool
-) -> str | None:
-    """``None``, the loader's flash pick (FA3 on Hopper), in place of ``requested`` where that is the padded-batch
-    default SDPA (taken off Blackwell), the run pins no attention, it scores full logits, and :func:`padded_rows_refusal`
-    admits ``checkpoint_config`` but for its attention: SDPA reads no varlen boundaries, so it would keep every
-    micro-batch padded. Otherwise ``requested``."""
-    if requested != "sdpa" or pinned is not None or not full_logits:
-        return requested
-    if _split_refusal(parallelism_config) is not None or _model_refusal(checkpoint_config) is not None:
-        return requested
-    return None
+def padded_rows_refusal_before_load(config, parallelism_config) -> str | None:
+    """:func:`padded_rows_refusal` on a checkpoint config before its model loads: every condition but the attention
+    kernel, which the load picks."""
+    return _split_refusal(parallelism_config) or _model_refusal(config)
 
 
 def _split_refusal(parallelism_config) -> str | None:
