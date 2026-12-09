@@ -19,7 +19,7 @@ On the text-only GPT-OSS Reward path, FA4 returns zero attention output for mask
 
 ## Result
 
-At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 9,268.0 to 16,745.6 tokens/s/GPU (1.807×, +80.68%). Peak allocated memory fell from 101.5 to 67.3 GiB per GPU. All three interleaved pairs used 100 steps and seed 42, and every reference check passed on every repeat. Step-1 loss was identical on all six launches, and later per-step loss gaps between base and head stayed within base-to-base run noise. These are loss-signal checks, not proof of an identical update.
+At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput rose from 9,268.0 to 16,745.6 tokens/s/GPU (1.807×, +80.68%). Peak allocated memory fell from 101.5 to 67.3 GiB per GPU. All three interleaved pairs used 100 steps and seed 42, and every reference check passed on every repeat. Step-1 loss was identical on all six launches. Across all 100 steps, the largest gap between a head and a base launch at the same step (0.174, step 3) is smaller than the largest gap between two base launches (0.190, step 3). Mean loss over steps 2–100 is 0.0045, 0.0051 and 0.0074 on the base and 0.0049, 0.0059 and 0.0062 on the head. These are loss-signal checks, not proof of an identical update.
 
 ## How to reproduce
 
@@ -37,7 +37,7 @@ No published work's code is reused. The work started from an internal research t
 
 ## Limits
 
-The path is enabled only for text Reward with BF16, FA4, grouped expert parallelism and native router balancing. Base and head do not produce bit-identical loss trajectories after step 1, and neither does the base against itself from run to run; the head's per-step loss gaps stay within that base-to-base spread. Held-out reward accuracy and final checkpoint parity were not measured.
+The path is enabled only for text Reward with BF16, FA4, grouped expert parallelism and native router balancing. Base and head do not produce bit-identical loss trajectories after step 1, and neither does the base against itself from run to run. Across all 100 steps, the largest gap between a head and a base launch at the same step (0.174, step 3) is smaller than the largest gap between two base launches (0.190, step 3). Mean loss over steps 2–100 is 0.0045, 0.0051 and 0.0074 on the base and 0.0049, 0.0059 and 0.0062 on the head. Held-out reward accuracy and final checkpoint parity were not measured.
 
 ## Acknowledgment
 
