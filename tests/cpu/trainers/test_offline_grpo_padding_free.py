@@ -2,9 +2,10 @@
 """Offline GRPO's padding-free full-logits forward: a collated batch (left-padded prompts, right-padded completions)
 scored as one flattened row, each row a document restarting at position 0 and kept apart by the flash varlen set,
 gives the padded forward's completion log-probs and every GRPO-loss gradient, though the padded forward numbers a
-left-padded prompt from its pad count: RoPE reads only offsets. Float64 through one float64 reference flash kernel on
-both sides, so the shifted positions and reordered sums stay far below the tolerance while a crossed row does not. The
-gate keeps the padded forward wherever a flattened row would change it."""
+left-padded prompt from its pad count: RoPE reads only offsets. A batch with no padding, a lone row among them, takes
+the same forward. Float64 through one float64 reference flash kernel on both sides, so the shifted positions and
+reordered sums stay far below the tolerance while a crossed row does not. The gate keeps the padded forward wherever a
+flattened row would change it."""
 
 import itertools
 import types
@@ -32,6 +33,8 @@ BATCHES = {
     "ragged": ((5, 9), (12, 3), (2, 6), (7, 1)),
     "one_row_unpadded": ((12, 9), (4, 2), (9, 5)),
     "empty_completion": ((6, 4), (3, 0), (10, 7)),
+    "no_padding": ((6, 4), (6, 4)),
+    "lone_row": ((7, 5),),
 }
 
 
@@ -149,17 +152,20 @@ def _gradients(model, logps, batch) -> list[torch.Tensor | None]:
 def test_the_flattened_row_scores_and_trains_as_the_padded_batch(reference_flash, family, lengths):
     model = _model(family)
     batch = _batch(lengths)
-    positions = []
-    model.register_forward_pre_hook(
-        lambda _module, _args, kwargs: positions.append(kwargs.get("position_ids")), with_kwargs=True
-    )
+    forwards = []
+    model.register_forward_pre_hook(lambda _module, _args, kwargs: forwards.append(kwargs), with_kwargs=True)
     padded = _logps(model, batch, flattens=False)
     flat = _logps(model, batch, flattens=True)
 
     _, attention_mask, _ = OfflineGRPOTrainer._joined_rows(batch)
-    assert positions[0] is None, "the padded forward numbers each row's columns itself, from its left padding"
-    assert torch.equal(positions[1], flattened_document_positions(attention_mask)), "a document does not restart at 0"
-    assert int(attention_mask[:, 0].sum()) < len(lengths), "the premise: some prompt is left-padded"
+    assert forwards[0].get("position_ids") is None, "the padded forward numbers each row's columns itself"
+    positions = forwards[1]["position_ids"]
+    assert torch.equal(positions, flattened_document_positions(attention_mask)), "a document does not restart at 0"
+    # A lone document too: without the set, transformers' flash path checks the row in every layer, a sync each.
+    cu_seq_lens = forwards[1].get("cu_seq_lens_q")
+    assert cu_seq_lens is not None and cu_seq_lens.tolist() == [0, *attention_mask.sum(dim=1).cumsum(0).tolist()]
+    if len(set(lengths)) > 1:
+        assert int(attention_mask[:, 0].sum()) < len(lengths), "the premise: some prompt is left-padded"
 
     scored = batch["completion_attention_mask"].bool()
     torch.testing.assert_close(flat[scored], padded[scored])
