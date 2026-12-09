@@ -31,9 +31,9 @@ track: "opt-meta"
 partner_tracks: ["modal", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Offline GRPO scores padded rows as one padding-free row and skips recompute that fits"
+title: "Offline GRPO scores padded rows as one padding-free row (on Hopper too) and skips recompute that fits"
 
-description: "Flatten padded offline GRPO batches into one packed row of real tokens with explicit varlen boundaries, so linear layers and the vocabulary projection skip padding; with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1, a step whose activations fit in device memory runs without activation recompute. Same rows, tokens and objective."
+description: "Flatten padded offline GRPO batches into one packed row of real tokens with explicit varlen boundaries, so linear layers and the vocabulary projection skip padding, and on Hopper ask for FlashAttention 3 where the padded default would be SDPA; with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1, a step whose activations fit in device memory runs without activation recompute. Same rows, tokens and objective."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -56,8 +56,8 @@ run:
   command: "HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-offline-grpo-fsdp2 --point 4096x8"
   config: "scripts/benchmarks/reference/configs/muse-glimmer-30b-offline-grpo-fsdp2.yaml"
   gpus: 8
-  hardware: "B300"
-  minutes: 13       # how long the command takes on that hardware
+  hardware: "H200"
+  minutes: 10       # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -71,22 +71,22 @@ result:
   unit: samples/s/GPU
   repeats: 2
   seed: 42
-  baseline: 3.25
-  value: 7.36
+  baseline: 1.55
+  value: 3.21
   conditions: 'reference row muse-glimmer-30b-offline-grpo-fsdp2 (scripts/benchmarks/reference/rows.yaml), 100 steps, one
     discarded warm-up launch per side per point, 2 interleaved repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b,
-    gain 2.2670 (+126.70%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted
+    gain 2.0772 (+107.72%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted
     as 1.0 (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, step1_loss, loss_mean. Peak
-    allocated GiB, base/head: seq 4k, batch 8 94.7/208.9. Median seconds from launch to the end of step 1, base/head: seq
-    4k, batch 8 178.5/177.0. Median seconds from launch to the start of the measured window, base/head: seq 4k, batch 8 189.0/182.9.
+    allocated GiB, base/head: seq 4k, batch 8 94.8/87.6. Median seconds from launch to the end of step 1, base/head: seq 4k,
+    batch 8 95.0/98.8. Median seconds from launch to the start of the measured window, base/head: seq 4k, batch 8 116.7/109.4.
     Step-1 gradient norm, the base''s median and range and the head''s median, printed and not judged: seq 4k, batch 8 1.3
-    (1.3 to 1.4)/1.4. The update record, printed and not judged: the fewest parameters an optimizer step ran over while they
+    (1.3 to 1.3)/1.4. The update record, printed and not judged: the fewest parameters an optimizer step ran over while they
     held a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 4k, batch
     8 627/627, as the first base repeat.'
   points:
   - label: seq 4k, batch 8
-    baseline: 3.25
-    value: 7.36
+    baseline: 1.55
+    value: 3.21
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
 # ------------------------------------------------------------------------------------------------------------
@@ -126,7 +126,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal ran every measurement of this entry: the reported 8xB300 replay of 4d6ac14c against the pinned base (2,545 s provider wall, $53.15 billed, driven by competition/experiments/modal_reward_clean.py, which saves each run's result directory and receipt on the Modal Volume halo-reward-receipts), the earlier 8xB300 replay of the packing commit 401576fa (modal_offline_grpo_clean.py), a one-B300 row-isolation check on tiny Muse Glimmer (modal_grpo_isolation_b300.py), and Halo's CPU tests and compare.py report in the Halo image on Modal CPU containers. Our published Modal tool for the reference kit, halo_kit_on_modal.py, ran our CPU entries and the Qwen3-4B entry's final replay; this row ran through its own driver named above, not through the tool. Lovable hosts our one-page showcase of all seven entries, https://halo-without-wasted-work.lovable.app, built from one prompt and refreshed by five fact-only edits, every number copied from the manifests, so all seven results sit on one static page with no backend; a seventh prompt added a command builder and cost estimator for our Modal tool (https://halo-without-wasted-work.lovable.app/#run-on-modal); it cost 12.9 Lovable credits over the 7 prompts, from the Pro plan's daily and monthly credits, $0 extra."
+  used: "Modal ran every B300 measurement of this entry: the 8xB300 replay of the previous commit 4d6ac14c against the pinned base (2.267x, 2,545 s provider wall, $53.15 billed, driven by competition/experiments/modal_reward_clean.py, which saves each run's result directory and receipt on the Modal Volume halo-reward-receipts), the earlier 8xB300 replay of the packing commit 401576fa (modal_offline_grpo_clean.py), a one-B300 row-isolation check on tiny Muse Glimmer (modal_grpo_isolation_b300.py), and Halo's CPU tests and compare.py report in the Halo image on Modal CPU containers. The submitted 8xH200 result ran on Hugging Face Jobs, which is not a partner track here. Our published Modal tool for the reference kit, halo_kit_on_modal.py, ran our CPU entries and the Qwen3-4B entry's B300 replays; this row ran through its own driver named above, not through the tool. Lovable hosts our one-page showcase of all seven entries, https://halo-without-wasted-work.lovable.app, built from one prompt and refreshed by five fact-only edits, every number copied from the manifests, so all seven results sit on one static page with no backend; a seventh prompt added a command builder and cost estimator for our Modal tool (https://halo-without-wasted-work.lovable.app/#run-on-modal); it cost 12.9 Lovable credits over the 7 prompts, from the Pro plan's daily and monthly credits, $0 extra."
   url: "https://halo-without-wasted-work.lovable.app"
   video: ""
 
@@ -157,16 +157,21 @@ final_review: true
 trajectories: ["competition/trajectories.tar.gz"]
 builds_on:          # anyone else's published work you reused. You only get credit for what you add on top.
   - "https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2"
+  - "https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41"
 writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/muse-offline-grpo.md"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts:
-  - competition/experiments/muse-offline-grpo-v3-b300-clean-replay.json
-  - competition/experiments/modal_reward_clean.py
   - competition/experiments/muse-glimmer-30b-offline-grpo-fsdp2/result.json
   - competition/experiments/muse-glimmer-30b-offline-grpo-fsdp2/report.txt
+  - competition/experiments/muse-offline-grpo-v4-h200-job.log
+  - competition/experiments/hf_kit_job.py
+  - competition/experiments/muse-glimmer-30b-offline-grpo-fsdp2-4d6ac14c-b300/result.json
+  - competition/experiments/muse-glimmer-30b-offline-grpo-fsdp2-4d6ac14c-b300/report.txt
+  - competition/experiments/muse-offline-grpo-v3-b300-clean-replay.json
+  - competition/experiments/modal_reward_clean.py
   - competition/experiments/muse-offline-grpo-b300-clean-replay.json
   - competition/experiments/modal_offline_grpo_clean.py
   - competition/experiments/muse-glimmer-30b-offline-grpo-fsdp2-401576fa/result.json
@@ -174,8 +179,8 @@ artifacts:
   - competition/experiments/muse-offline-grpo-b300-isolation.json
 agents:             # coding agents used
   - {name: "Claude Code", model: "claude-opus-5-5"}
-notes: "Measured on one Modal node with 8 B300 GPUs, with the unmodified reference kit on commit 4d6ac14c6d516a0ec916dc263109b66c2b6b9701, checked out clean over the pinned base, with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 set for the whole run (both sides inherit it; the base ignores it). It ran at 2 repeats per side with competition/relaxed_repeats.py, which README allows for this row. The Modal driver (modal_reward_clean.py, target muse-grpo-v3) set the same environment for base and head: the container's ephemeral port range written to 32768-60999 before launch, so Halo's own port allocator admits torchrun under gVisor; EP_DISABLE_GIN=1; NCCL_SOCKET_IFNAME=lo; HF_HOME, HALO_DATA_ROOT and PYTHONDONTWRITEBYTECODE=1 for the scratch disk. muse-glimmer-30b-offline-grpo-fsdp2/result.json is the receipt's `reference` field (muse-offline-grpo-v3-b300-clean-replay.json), and report.txt is compare.py report's output on it, which section 3 copies. Every head launch logged the recompute skip. The decision was not logged per step; read from the two receipts' step times against the same steps of the packing-only replay, 92 of the 95 measured steps (6 to 100) skipped recompute (0.81 of the packing-only step time at the median, so recompute was about 19% of the packed step), and steps 56, 60 and 87 did not (1.01 to 1.04 of it). A trailing-layer plan for those three steps would be worth under 1% here and was not built. Step-1 loss was -0.127356 on both base launches and -0.127370 on both head launches; median step time was 2.43 s on the base and 1.08 s on the head. The earlier replay of the packing commit 401576fa alone (1.7950x, 3.28 to 5.88 samples/s/GPU, peak 94.7/87.5 GiB) stays in muse-glimmer-30b-offline-grpo-fsdp2-401576fa/ with its receipt muse-offline-grpo-b300-clean-replay.json. muse-offline-grpo-b300-isolation.json transcribes the log of modal_grpo_isolation_b300.py on one B300 with FlashAttention 4, run on 401576fa, whose packing path Muse still takes: changing one row leaves every other row's flattened log-probs bit-identical on tiny Muse Glimmer and Qwen3. Size: git diff --stat 4a6c0a60 4d6ac14c -- halo/ is 7 files, 317 lines added and 10 removed, 210 of the added lines code; 24 more lines under agent-docs/ and human-docs/; everything under competition/experiments/ is measurement drivers and receipts."
-limitations: "Packing is enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families whose document isolation Halo has measured and whose attention does not read row positions, with no routed experts and no tensor, context or pipeline split. The recompute skip applies only with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1, to a dense model on flash attention trained with gradient checkpointing outside pipeline parallelism, and refuses gradient_checkpointing_plan: auto. It trades memory for speed: peak allocated memory per GPU rose from 94.7 to 208.9 GiB of a B300's 268 GiB. Its admission bound is per rank and per model (activations per real token, gathered FSDP2 parameters and unallocated gradient shards, against free memory less 15% of the device), measured on dense flash layers; all ranks take the most constrained rank's answer, and a step that does not fit recomputes as before. On Muse Glimmer 30B over 8 B300s it admits about 5,850 real tokens per rank, so longer micro-batches keep recomputing. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes."
+notes: "Measured on one 8xH200 node (NVIDIA H200) on Hugging Face Jobs (job 6b19c2b7521aa6716e05030d, image public.ecr.aws/whitecircle/halo:hopper-1.3.0, 3,006 s running, kit wall 2,958.1 s) with the unmodified reference kit on commit a5cd3a475a101087bdc0a9f9985699c51940b907 (halo/ equal to the code commit 0dd217b6), shipped as a git bundle and checked out clean over the pinned base by hf_kit_job.py, with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 set for the whole run (both sides inherit it; the base ignores it). It ran at 2 repeats per side with competition/relaxed_repeats.py, which README allows for this row. The tool set the same environment for base and head: NCCL_SOCKET_IFNAME=lo, EP_DISABLE_GIN=1 (the settings of our 8-GPU Modal replays), HF_HOME, HALO_DATA_ROOT and PYTHONDONTWRITEBYTECODE=1. muse-glimmer-30b-offline-grpo-fsdp2/result.json is that run's result.json and report.txt compare.py report's output on it, which section 3 copies; the console log is muse-offline-grpo-v4-h200-job.log. Repeats: base 1.546 and 1.545, head 3.212 and 3.210 samples/s/GPU. Step-1 loss was -0.1273034 on both head launches, inside the kit's band (-0.1286089 to -0.1260622); loss_mean -0.151147 against -0.151243. On H200 the base forwards this row's padded batches with SDPA. 0dd217b6 is 4d6ac14c plus the request our Qwen entry measured first (a8e4cd3e): where the packing gate admits the checkpoint, the script asks for the loader's flash pick, FlashAttention 3 on Hopper; the head launches log 'scoring padded rows as one padding-free row' and load flash_attention_3. On H200 the recompute skip did not engage: no head launch logged it, and the head's peak (87.6 GiB) is the packing-only peak, so this gain is packing on FlashAttention 3. On Blackwell 0dd217b6 requests what 4d6ac14c did, and 4d6ac14c measured 2.267x on one Modal 8xB300 node (3.25 to 7.36 samples/s/GPU, peak 94.7/208.9 GiB; muse-glimmer-30b-offline-grpo-fsdp2-4d6ac14c-b300/, receipt muse-offline-grpo-v3-b300-clean-replay.json): every head launch logged the recompute skip, and read from the step times 92 of the 95 measured steps skipped it. The earlier replay of the packing commit 401576fa alone (1.7950x on 8xB300, 3.28 to 5.88 samples/s/GPU, peak 94.7/87.5 GiB) stays in muse-glimmer-30b-offline-grpo-fsdp2-401576fa/ with its receipt muse-offline-grpo-b300-clean-replay.json. muse-offline-grpo-b300-isolation.json transcribes the log of modal_grpo_isolation_b300.py on one B300 with FlashAttention 4, run on 401576fa, whose packing path Muse still takes: changing one row leaves every other row's flattened log-probs bit-identical on tiny Muse Glimmer and Qwen3. Size: git diff --stat 4a6c0a60 0dd217b6 -- halo/ is 7 files, 333 lines added and 10 removed; scripts/training/grpo/offline.py adds 17 lines and removes 1; 24 more lines under agent-docs/ and human-docs/; everything under competition/experiments/ is measurement drivers and receipts."
+limitations: "Packing is enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families whose document isolation Halo has measured and whose attention does not read row positions, with no routed experts and no tensor, context or pipeline split. Off Blackwell the script asks for the loader's flash pick in place of the padded SDPA default only where the run pins no attention, scores full logits and the gate admits the checkpoint; a pinned attention is kept. The recompute skip applies only with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1, to a dense model on flash attention trained with gradient checkpointing outside pipeline parallelism, and refuses gradient_checkpointing_plan: auto. It trades memory for speed: on B300 peak allocated memory per GPU rose from 94.7 to 208.9 GiB of 268 GiB; on H200's 141 GiB this row's steps do not fit, so they recompute as before. Its admission bound is per rank and per model (activations per real token, gathered FSDP2 parameters and unallocated gradient shards, against free memory less 15% of the device), measured on dense flash layers; all ranks take the most constrained rank's answer. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes, and on Hopper another attention kernel."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
