@@ -225,9 +225,11 @@ def tokenize_dataset(
     eos_token_ids: frozenset[int] | None = None,
 ) -> Dataset:
     """Input_ids and attention_mask, plus labels under ``train_on_completions_only``; resolves unset terminators. In
-    bulk where :func:`bulk_text_path` takes the split, else row by row (:func:`tokenize_rows`)."""
-    if bulk_text_path(dataset, tokenizer, config, split_name):
-        return bulk_tokenize(dataset, tokenizer, config, split_name)
+    bulk where :func:`bulk_text_path` takes the split and its encoder passes the check, else row by row
+    (:func:`tokenize_rows`)."""
+    encoder = bulk_text_path(dataset, tokenizer, config, split_name)
+    if encoder is not None and (bulk := bulk_tokenize(dataset, tokenizer, encoder, config, split_name)) is not None:
+        return bulk
     return tokenize_rows(dataset, tokenizer, config, split_name, eos_token_ids=eos_token_ids)
 
 
