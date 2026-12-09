@@ -90,6 +90,15 @@ def test_the_weight_sync_gather_order_is_compared_across_ranks(value, expected):
     assert settings["HALO_WEIGHT_SYNC_GATHER_AHEAD"] == expected
 
 
+def test_ranks_disagreeing_on_the_offline_grpo_recompute_skip_are_refused(monkeypatch):
+    """A rank with the switch on joins an all-reduce every micro-batch that a rank with it off never enters."""
+    monkeypatch.setenv("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE", "1")
+    switched_on = rank_uniform_env.rank_uniform_settings()
+    monkeypatch.delenv("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE")
+    unset = rank_uniform_env.rank_uniform_settings()
+    assert divergent_settings([switched_on, unset]) == {"HALO_OFFLINE_GRPO_SKIP_RECOMPUTE": ["False", "True"]}
+
+
 def test_ranks_holding_different_parity_probe_modes_are_refused(monkeypatch):
     """The probe forward is collective: 'off' on one rank and 'warn' on another must be named, not passed."""
     per_rank = []

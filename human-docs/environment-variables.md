@@ -75,6 +75,10 @@ the default.
   `EXTRA_DOCKER_ENV="-e PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True"`).
   Keep it out of a `.env` EP runs also read, since under EP it costs
   throughput ([Performance](performance.md#levers-that-help)).
+- **Offline GRPO on a dense model with memory to spare:** `HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1`
+  on every rank skips the activation recompute of a micro-batch that fits on the
+  GPU, which `gradient_checkpointing: true` would otherwise run, with the same loss
+  ([Offline GRPO](../agent-docs/training-methods/grpo/offline.md#memory-skipping-recompute) ↗).
 - **One W&B run across restarts:** a fixed `WANDB_RUN_ID` on the whole job, with
   `WANDB_RESUME=allow` ([Monitoring](monitoring.md)).
 - **S3 helpers given a bare key:** `HALO_S3_DEFAULT_BUCKET`.

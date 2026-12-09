@@ -3,6 +3,8 @@ step. Policies replay the same forward, so losses and gradients match full check
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -207,3 +209,18 @@ def apply_checkpointing_policy(model: torch.nn.Module, every_n_layers: int) -> i
     for index, layer in enumerate(layers):
         layer.gradient_checkpointing = every_n_layers != CHECKPOINTING_OFF and index % every_n_layers == 0
     return sum(layer.gradient_checkpointing for layer in layers)
+
+
+@contextmanager
+def checkpointing_off(layers: list[GradientCheckpointingLayer]) -> Iterator[None]:
+    """``layers`` (:func:`plan_layers`) uncheckpointed for the scope, then each flag restored. A forward inside keeps
+    every layer's activations, so its backward, whenever it runs, recomputes nothing; only the flags move, as in
+    :func:`apply_checkpointing_policy`."""
+    flags = [layer.gradient_checkpointing for layer in layers]
+    try:
+        for layer in layers:
+            layer.gradient_checkpointing = False
+        yield
+    finally:
+        for layer, flag in zip(layers, flags, strict=True):
+            layer.gradient_checkpointing = flag

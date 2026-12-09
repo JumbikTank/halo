@@ -123,6 +123,12 @@ def weight_sync_gather_ahead() -> int:
     return env_non_negative_int("HALO_WEIGHT_SYNC_GATHER_AHEAD", 1)
 
 
+def offline_grpo_skip_recompute() -> bool:
+    """Offline GRPO forwards a training micro-batch without recomputing its decoder layers where its activations fit;
+    a run of several ranks agrees each micro-batch's choice in one all-reduce."""
+    return env_flag("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE")
+
+
 def watchdog_bounded_seconds() -> float:
     """Longest a rank may block in one rollout call, since every peer waits at the next collective."""
     return nccl_timeout().total_seconds() * WATCHDOG_WARN_FRACTION
