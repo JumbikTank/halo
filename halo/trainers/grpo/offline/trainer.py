@@ -57,7 +57,7 @@ from halo.models.gradient_checkpointing_plan import checkpointing_off
 from halo.models.introspection.config_access import text_config
 from halo.models.introspection.context_window import is_bounded_length
 from halo.models.moe.config_fields import has_routed_experts
-from halo.models.segment_markers import SegmentMarkers
+from halo.models.segment_markers import SegmentMarkers, single_row_varlen_kwargs
 from halo.runtime.collectives import all_gather_cat
 from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
@@ -101,14 +101,22 @@ def padding_free_completion_logps(model, input_ids, spans, widths, logits_to_kee
     :func:`~halo.models.segment_markers.flattened_document_positions`), where the padded forward numbers a left-padded
     prompt from its pad count: RoPE attention reads only ``i - j`` and NoPE layers no position, so the shift moves
     rounding alone, and :func:`padded_rows_refusal` keeps families whose attention reads absolute positions padded. The
-    flash varlen set those positions mark is handed over, as flash would otherwise derive it in every layer."""
+    flash varlen set those positions mark is handed over, as flash would otherwise derive it in every layer. A lone
+    document's positions never restart, so it takes the one-segment set the SFT collators hand a one-document batch
+    (:func:`~halo.models.segment_markers.single_row_varlen_kwargs`): without it transformers checks the row for packing
+    in every layer, a device sync each, before its dense kernel."""
     rows = build_packed_rows(input_ids, spans, widths, SegmentMarkers(cu_seq_lens=True))
+    kwargs = rows.kwargs
+    if not kwargs:
+        one_segment = single_row_varlen_kwargs({"input_ids": rows.input_ids})
+        cu_seq_lens = one_segment["cu_seq_lens_q"].to(input_ids.device, non_blocking=True)
+        kwargs = one_segment | {"cu_seq_lens_q": cu_seq_lens, "cu_seq_lens_k": cu_seq_lens}
     logits = model(
         input_ids=rows.input_ids,
         position_ids=rows.position_ids,
         logits_to_keep=rows.hidden_index,
         use_cache=False,
-        **rows.kwargs,
+        **kwargs,
     ).logits
     logps = selective_log_softmax(logits, rows.input_ids[:, rows.hidden_index + 1])[0]
     return completion_window(logps.split(widths), logits_to_keep)
@@ -512,8 +520,10 @@ class OfflineGRPOTrainer(
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
         if self._scores_full_logits:
             if self._padded_rows_reason is None and model.training:
+                # A batch with no padding takes it too: its handed-over varlen set spares the per-layer host sync
+                # transformers' flash path spends checking a lone row's positions for packed documents.
                 spans, widths = dense_row_spans(attention_mask, logits_to_keep)
-                if any(widths) and any(hi - lo < input_ids.size(1) for lo, hi in spans):
+                if any(widths):
                     return padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep)
             # +1 because the last logit (next-token pred) is excluded below.
             logits = model(
