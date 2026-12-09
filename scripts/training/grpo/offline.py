@@ -34,6 +34,7 @@ from halo.entrypoints.script import (
 from halo.model_loading.parallel.frozen_models import load_frozen_reference_model
 from halo.model_loading.parallel.model_source import fetch_checkpoint_config
 from halo.model_loading.parallel.peft_setup import configure_adapter_training, wraps_in_peft_model
+from halo.models.attention.selection import preferred_flash_impl
 from halo.runtime.collectives import barrier
 from halo.trainers.grpo.offline.offline_rules import (
     padded_rows_refusal_before_load,
@@ -124,10 +125,12 @@ def main():
     requested_attn = default_padded_attn_implementation(
         model_config, sinks_reset=args.reset_sinks, context_parallel=parallelism_config.is_cp_mode
     )
-    # SDPA reads no varlen set, so it would keep padded the rows the full-logits forward flattens: where the gate admits
-    # the checkpoint but for its attention, the loader's flash pick (FA3 on Hopper) replaces it.
+    # SDPA reads no varlen set, so it would keep padded the rows the full-logits forward flattens: off Blackwell, where
+    # the gate admits the checkpoint but for its attention, the loader's flash pick (FA3 on Hopper) replaces it. On
+    # Blackwell an SDPA default is the checkpoint's own refusal of FA4's varlen kernels, and stays.
     if (
         requested_attn == "sdpa"
+        and preferred_flash_impl() != "flash_attention_4"
         and model_config.attn_implementation is None
         and not offline_grpo_config.use_chunked_grpo_logprobs
         and padded_rows_refusal_before_load(
