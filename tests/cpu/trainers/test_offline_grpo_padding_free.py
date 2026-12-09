@@ -18,7 +18,7 @@ from transformers import modeling_flash_attention_utils as flash_utils
 from halo.data.collators.offline_grpo import OfflineGRPODataCollatorWithPadding
 from halo.models.segment_markers import flattened_document_positions
 from halo.trainers.grpo.objective.offline_loss import offline_loss, offline_token_objective
-from halo.trainers.grpo.offline.offline_rules import padded_rows_refusal
+from halo.trainers.grpo.offline.offline_rules import padded_rows_refusal, padded_rows_refusal_before_load
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 from tests.common.offline_grpo import ROW_POSITION_FAMILIES
 from tests.common.packed_flash_varlen import set_attn_implementation
@@ -221,6 +221,18 @@ def test_the_gate_flattens_only_where_the_forward_stays_the_same(name, attention
         assert reason is None
     else:
         assert reason is not None and refusal in reason
+
+
+@pytest.mark.parametrize(
+    ("name", "modes"), [(name, modes) for name, attention, modes, _ in GATES.values() if attention == FLASH]
+)
+def test_the_verdict_before_the_load_is_the_flash_gates(name, modes):
+    """Off Blackwell the script asks for a flash kernel in place of SDPA from this verdict on the checkpoint config, so
+    it must admit exactly the runs the gate flattens once a flash kernel is loaded."""
+    config = _config(name)
+    before = padded_rows_refusal_before_load(config, _parallelism(**modes))
+    set_attn_implementation(config, FLASH)
+    assert before == padded_rows_refusal(config, _parallelism(**modes))
 
 
 if __name__ == "__main__":

@@ -89,14 +89,30 @@ def padded_rows_refusal(config, parallelism_config) -> str | None:
     """Why the full-logits loss forward keeps a micro-batch's padded rows; ``None`` when it scores their real tokens as
     one row instead, each row a document restarting at position 0 and kept apart by the flash varlen set: the kernel
     the padded batch's flash forward reaches after unpadding, over the same documents."""
+    if (refused := _split_refusal(parallelism_config)) is not None:
+        return refused
+    attn_impl = effective_attn_implementation(config)
+    if not is_flash_attn_implementation(attn_impl):
+        return f"attn_implementation={attn_impl!r} reads no varlen document boundaries"
+    return _model_refusal(config)
+
+
+def padded_rows_refusal_before_load(config, parallelism_config) -> str | None:
+    """:func:`padded_rows_refusal` on a checkpoint config before its model loads: every condition but the attention
+    kernel, which the load picks."""
+    return _split_refusal(parallelism_config) or _model_refusal(config)
+
+
+def _split_refusal(parallelism_config) -> str | None:
     pc = parallelism_config
     if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
         return "tensor, context or pipeline parallelism splits the rows"
     if pc.lowp.enabled:
         return "low-precision kernels are unchecked on a flattened row"
-    attn_impl = effective_attn_implementation(config)
-    if not is_flash_attn_implementation(attn_impl):
-        return f"attn_implementation={attn_impl!r} reads no varlen document boundaries"
+    return None
+
+
+def _model_refusal(config) -> str | None:
     if attention_reads_row_positions(config):
         return "its attention reads a token's row index"
     if (
