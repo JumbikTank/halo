@@ -31,9 +31,9 @@ track: "opt-hf"
 partner_tracks: ["modal", "lovable"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: "Offline GRPO packs padded rows, skips recompute that fits and hands the clip to the optimizer"
+title: "Offline GRPO packs padded rows (on Hopper too), skips recompute that fits and hands the clip to the optimizer"
 
-description: "Flatten padded offline GRPO batches into one packed row of real tokens (a batch with no padding too), skip activation recompute when the step fits in memory (HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1), let one process's AdamWBF16 apply the clip coefficient in its fused kernel, and freeze the GC heap; same rows, tokens and objective."
+description: "Flatten padded offline GRPO batches into one packed row of real tokens (a batch with no padding too), on Hopper by asking for FlashAttention 3 where the padded default would be SDPA, skip activation recompute when the step fits in memory (HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1), let one process's AdamWBF16 apply the clip coefficient in its fused kernel, and freeze the GC heap; same rows, tokens and objective."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -56,7 +56,7 @@ run:
   command: "HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 python scripts/benchmarks/reference/compare.py measure qwen3-4b-offline-grpo-1gpu --point 6144x8"
   config: "scripts/benchmarks/reference/configs/qwen3-4b-offline-grpo-1gpu.yaml"
   gpus: 1
-  hardware: "B300"
+  hardware: "H200"
   minutes: 6        # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
@@ -71,26 +71,26 @@ result:
   unit: samples/s/GPU
   repeats: 3
   seed: 42
-  baseline: 11.8
-  value: 21.0
+  baseline: 7.91
+  value: 16.9
   conditions: 'reference row qwen3-4b-offline-grpo-1gpu (scripts/benchmarks/reference/rows.yaml), 100 steps, one discarded
     warm-up launch per side per point, 3 interleaved repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b, gain
-    1.7812 (+78.12%): the geometric mean of the speedups of the 2 points both sides fit, a point within noise counted as 1.0
-    (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, step1_loss, loss_mean. Peak allocated
-    GiB, base/head: seq 6k, batch 1 31.4/31.4; seq 6k, batch 8 31.4/46.0. Median seconds from launch to the end of step 1,
-    base/head: seq 6k, batch 1 51.6/51.8; seq 6k, batch 8 50.5/50.8. Median seconds from launch to the start of the measured
-    window, base/head: seq 6k, batch 1 52.6/52.4; seq 6k, batch 8 51.7/51.9. Step-1 gradient norm, the base''s median and
-    range and the head''s median, printed and not judged: seq 6k, batch 1 3.4 (3.4 to 3.4)/3.4; seq 6k, batch 8 1.4 (1.4 to
-    1.4)/1.4. The update record, printed and not judged: the fewest parameters an optimizer step ran over while they held
-    a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 6k, batch 1 398/398,
-    as the first base repeat; seq 6k, batch 8 398/398, as the first base repeat.'
+    2.1311 (+113.11%): the geometric mean of the speedups of the 2 points both sides fit, a point within noise counted as
+    1.0 (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, step1_loss, loss_mean. Peak
+    allocated GiB, base/head: seq 6k, batch 1 31.5/31.5; seq 6k, batch 8 31.6/45.7. Median seconds from launch to the end
+    of step 1, base/head: seq 6k, batch 1 32.6/33.6; seq 6k, batch 8 34.0/36.9. Median seconds from launch to the start of
+    the measured window, base/head: seq 6k, batch 1 33.4/34.2; seq 6k, batch 8 36.7/37.9. Step-1 gradient norm, the base''s
+    median and range and the head''s median, printed and not judged: seq 6k, batch 1 3.3 (3.3 to 3.3)/3.2; seq 6k, batch 8
+    1.4 (1.4 to 1.4)/1.4. The update record, printed and not judged: the fewest parameters an optimizer step ran over while
+    they held a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 6k,
+    batch 1 398/398, as the first base repeat; seq 6k, batch 8 398/398, as the first base repeat.'
   points:
   - label: seq 6k, batch 1
-    baseline: 4.63
-    value: 7.83
+    baseline: 5.44
+    value: 7.71
   - label: seq 6k, batch 8
-    baseline: 30.0
-    value: 56.2
+    baseline: 11.5
+    value: 36.9
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
 # ------------------------------------------------------------------------------------------------------------
@@ -130,7 +130,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal ran every measurement: the final 1xB300 compare.py replay of this commit against the pinned base, run by our halo_kit_on_modal.py (the first GPU row it ran; it keeps the result directory on its Volume halo-kit-results), the earlier replays and a same-host A/B of this commit against the previous one on one B300 each, a one-B300 row-isolation check, and Halo's CPU tests in the Halo image on Modal CPU containers. halo_kit_on_modal.py is published for Halo users as one file, with its page modal-kit.md on our Space. Lovable hosts our one-page showcase of all seven entries, https://halo-without-wasted-work.lovable.app, built from one prompt and refreshed by five fact-only edits, every number copied from the manifests, so all seven results sit on one static page with no backend; a seventh prompt added a command builder and cost estimator for our Modal tool (https://halo-without-wasted-work.lovable.app/#run-on-modal); it cost 12.9 Lovable credits over the 7 prompts, from the Pro plan's daily and monthly credits, $0 extra."
+  used: "Modal ran every B300 measurement: the 1xB300 compare.py replay of the submitted commit against the pinned base (1.862x, app ap-BjY3PlB3DqCdPjtRnv5pN9, $2.97) and of the previous commit 73295475 (1.781x), both run by our halo_kit_on_modal.py, which keeps each result directory on its Volume halo-kit-results; the earlier replays and a same-host A/B on one B300 each; a one-B300 row-isolation check; and Halo's CPU tests in the Halo image on Modal CPU containers. The submitted H200 result ran on Hugging Face Jobs, which is not a partner track here. halo_kit_on_modal.py is published for Halo users as one file, with its page modal-kit.md on our Space. Lovable hosts our one-page showcase of all seven entries, https://halo-without-wasted-work.lovable.app, built from one prompt and refreshed by five fact-only edits, every number copied from the manifests, so all seven results sit on one static page with no backend; a seventh prompt added a command builder and cost estimator for our Modal tool (https://halo-without-wasted-work.lovable.app/#run-on-modal); it cost 12.9 Lovable credits over the 7 prompts, from the Pro plan's daily and monthly credits, $0 extra."
   url: "https://halo-without-wasted-work.lovable.app"
   video: ""
 
@@ -171,8 +171,17 @@ writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/qw
 artifacts:
   - competition/experiments/qwen3-4b-offline-grpo-1gpu/result.json
   - competition/experiments/qwen3-4b-offline-grpo-1gpu/report.txt
-  - competition/experiments/qwen-offline-grpo-v5-kit-replay.log
+  - competition/experiments/qwen-offline-grpo-v6-h200-job.log
+  - competition/experiments/hf_kit_job.py
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu-a8e4cd3e-b300/result.json
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu-a8e4cd3e-b300/report.txt
+  - competition/experiments/qwen-offline-grpo-v6-b300-kit-replay.log
   - competition/experiments/halo_kit_on_modal.py
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu-39a4b825-h200/result.json
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu-73295475-h200/result.json
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu-73295475/result.json
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu-73295475/report.txt
+  - competition/experiments/qwen-offline-grpo-v5-kit-replay.log
   - competition/experiments/qwen3-4b-offline-grpo-1gpu-933feedc/result.json
   - competition/experiments/qwen3-4b-offline-grpo-1gpu-933feedc/report.txt
   - competition/experiments/qwen-offline-grpo-v4-b300-clean-replay.json
@@ -183,8 +192,8 @@ artifacts:
   - competition/experiments/qwen-offline-grpo-b300-isolation.json
 agents:             # coding agents used
   - {name: "Claude Code", model: "claude-opus-5-5"}
-notes: "Measured on one Modal B300 GPU (NVIDIA B300 SXM6 AC; app ap-b7SAceFvOaR3AjK8JVTxfP, 1,345.5 s in the container, compare.py wall 1,289.2 s) with the unmodified reference kit on commit 73295475cfc1fb295401c0c2fc1637702ecb26c9, shipped as a git bundle and checked out clean over the pinned base by halo_kit_on_modal.py, with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 set for the whole run on both sides as README allows (the base ignores it). For a one-GPU row the tool sets nothing else but the container's ephemeral port range (32768-60999, so Halo's port allocator works under gVisor) and HF_HOME, HALO_DATA_ROOT and PYTHONDONTWRITEBYTECODE for its scratch disk, the same for base and head. qwen3-4b-offline-grpo-1gpu/result.json is that run's result.json and report.txt is compare.py report's output on it, from which section 3 is copied; the run's console log is qwen-offline-grpo-v5-kit-replay.log. Per point the speedups are 1.691 at batch 1 and 1.876 at batch 8. Step-1 loss was 0.8727632 on every head launch at batch 1 and 0.1151202 at batch 8, inside the kit's base bands. 73295475 is the previous entry 933feedc13dd4c171e72f296585b8695187d6758 plus two exact changes: one process with AdamWBF16 hands torch's clip coefficient to the optimizer's fused kernel instead of multiplying every gradient first (bitwise equal to clip-then-step on a B300 over 3 steps), and an offline GRPO batch with no padding also takes the padding-free varlen forward, which removes 36 device syncs per step at batch 1 (FA4 forward bitwise equal; backward differs at rounding level, as two dense FA4 backwards do). A same-host A/B against 933feedc (app ap-9nAOl6oCCORkXZk1dbQ68l) measured 1.043x on the batch-1 median step and about 1.023x at batch 8, with identical step-1 loss and gradient norm at both points. Earlier kit replays, each on its own host: 933feedc 1.7582 (4.41 to 7.32, 30.1 to 56.0; app ap-x7KDxrRQhnVNDvyyzzd2U8), kept as qwen3-4b-offline-grpo-1gpu-933feedc/ with its receipt qwen-offline-grpo-v4-b300-clean-replay.json; b9e11330 1.7105 (app ap-okb4ZCjD45snVAPku2BPAu), kept as qwen3-4b-offline-grpo-1gpu-b9e11330/result.json with its receipt qwen-offline-grpo-b300-clean-replay.json. The base's batch-1 rate differs between hosts (8.13, 5.14, 4.97, 4.41 and 4.63 across runs); both sides of each run share one host. The B300 isolation check (modal_grpo_isolation_b300.py, qwen-offline-grpo-b300-isolation.json) ran on the packing commit 401576fa3115eee83f088eada10352670891d1ef, an ancestor of the measured commit. @Droptops' final entry (488d05ad) reports 2.090x on one H200 (1.449 at batch 1, 3.015 at batch 8), higher than ours; most of the gap is the H200 base, which runs SDPA attention where the B300 base already runs FlashAttention 4 (their H200 base at batch 8 is 11.44 samples/s/GPU, ours on B300 30.0)."
-limitations: "Packing is enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families without routed experts whose document isolation Halo has measured and whose attention does not read row positions, with no tensor, context or pipeline split; routed-expert models stay on the padded path. Recompute skipping needs the HALO_ flag and a flash attention backend, refuses routed-expert models, pipeline runs and the checkpointing plan, and engages only when the step's activations fit with 15% headroom; it raises peak memory by the activations it keeps. The clip hand-off applies only to one process with no parallel mode, AdamWBF16, a finite threshold and no loss scaler, and falls back to the stock clip otherwise; on that route on_pre_optimizer_step callbacks see unclipped gradients. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes. step1_loss: the head's step-1 loss equals the base's at 6144x1 and is 1.8e-4 higher at 6144x8 (0.11512 against 0.11494, inside the kit's band of +/-1.15e-3), from that rounding. The kit's band is 1% of the base's step-1 loss with no absolute floor, so at a batch whose base step-1 loss is near zero (estimated, not measured: batch 15 or 16 at 6144, which the stock kit cannot select on this row) rounding alone could exceed it."
+notes: "Measured on one H200 (NVIDIA H200) on Hugging Face Jobs (job 6b19ba0827757469b97065c7, image public.ecr.aws/whitecircle/halo:hopper-1.3.0, 1,284 s running, compare.py wall 1,178.3 s) with the unmodified reference kit on commit a8e4cd3ed909fa20e69d73353bd3497783ac9009, shipped as a git bundle and checked out clean over the pinned base by hf_kit_job.py, with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 set for the whole run on both sides as README allows (the base ignores it). The tool sets nothing else but HF_HOME, HALO_DATA_ROOT and PYTHONDONTWRITEBYTECODE for its scratch disk, the same for base and head. qwen3-4b-offline-grpo-1gpu/result.json is that run's result.json and report.txt is compare.py report's output on it, from which section 3 is copied; the run's console log is qwen-offline-grpo-v6-h200-job.log. Per point the speedups are 1.418 at batch 1 and 3.203 at batch 8. Step-1 loss was 0.8716329 on every head launch at batch 1 and 0.1147636 at batch 8, inside the kit's base bands. On H200 the base forwards this row's padded batches with SDPA. a8e4cd3e asks for the loader's flash pick there, FlashAttention 3, wherever the packing gate admits the model, so the packed row, the lone-document varlen set and the recompute skip run on Hopper (the head launches log 'scoring padded rows as one padding-free row' and 'skipping activation recompute where the step fits in memory'). On Blackwell it requests what 73295475 did: a8e4cd3e measured 1.862x on one Modal B300 (app ap-BjY3PlB3DqCdPjtRnv5pN9; 7.23 to 12.1 and 32.1 to 66.2; qwen3-4b-offline-grpo-1gpu-a8e4cd3e-b300/, console log qwen-offline-grpo-v6-b300-kit-replay.log), and 73295475 measured 1.781x on another B300 host (app ap-b7SAceFvOaR3AjK8JVTxfP; qwen3-4b-offline-grpo-1gpu-73295475/, console log qwen-offline-grpo-v5-kit-replay.log). On one H200, the previous entry commit 70ad5e54 (code 73295475) measured 1.011x (Hugging Face job 6b19ad02521aa6716e04c8bb; qwen3-4b-offline-grpo-1gpu-73295475-h200/): its gates kept the stock path under SDPA. 39a4b825, the first form of the Hopper change, makes the same requests and measured 2.125x on one H200 (job 6b19b4a627757469b9705a0c; qwen3-4b-offline-grpo-1gpu-39a4b825-h200/). @Droptops' final entry (488d05ad) reports 2.090x on one H200 (1.449 at batch 1, 3.015 at batch 8). Earlier B300 replays, each on its own host: 933feedc 1.7582 (4.41 to 7.32, 30.1 to 56.0; app ap-x7KDxrRQhnVNDvyyzzd2U8), kept as qwen3-4b-offline-grpo-1gpu-933feedc/ with its receipt qwen-offline-grpo-v4-b300-clean-replay.json; b9e11330 1.7105 (app ap-okb4ZCjD45snVAPku2BPAu), kept as qwen3-4b-offline-grpo-1gpu-b9e11330/result.json with its receipt qwen-offline-grpo-b300-clean-replay.json. The base's batch-1 rate differs between hosts (on B300 8.13, 5.14, 4.97, 4.41, 4.63 and 7.23; on H200 4.37, 5.21 and 5.44); both sides of each run share one host. The B300 isolation check (modal_grpo_isolation_b300.py, qwen-offline-grpo-b300-isolation.json) ran on the packing commit 401576fa3115eee83f088eada10352670891d1ef, an ancestor of the measured commit."
+limitations: "Packing is enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families without routed experts whose document isolation Halo has measured and whose attention does not read row positions, with no tensor, context or pipeline split; routed-expert models stay on the padded path. Off Blackwell the script asks for the loader's flash pick in place of the padded-batch SDPA default only where the run pins no attention, scores full logits and the gate admits the checkpoint; a pinned attention is kept. Recompute skipping needs the HALO_ flag and a flash attention backend, refuses routed-expert models, pipeline runs and the checkpointing plan, and engages only when the step's activations fit with 15% headroom; it raises peak memory by the activations it keeps. The clip hand-off applies only to one process with no parallel mode, AdamWBF16, a finite threshold and no loss scaler, and falls back to the stock clip otherwise; on that route on_pre_optimizer_step callbacks see unclipped gradients. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes, and on Hopper another attention kernel. step1_loss on H200: the head's step-1 loss is 5.6e-4 lower than the base's at 6144x1 (6% of the kit's band of +/-8.7e-3) and 1.1e-4 higher at 6144x8 (0.11476 against 0.11465, 10% of the band of +/-1.15e-3). The kit's band is 1% of the base's step-1 loss with no absolute floor, so at a batch whose base step-1 loss is near zero (estimated, not measured: batch 15 or 16 at 6144, which the stock kit cannot select on this row) rounding alone could exceed it."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

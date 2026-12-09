@@ -1,0 +1,128 @@
+[halo-kit] a8e4cd3ed909 over 4a6c0a604202; ports 32768	60999; CPUs 224
+GPU 0: NVIDIA H200 (UUID: GPU-9e3d79f3-fb0b-26ba-2c76-11685b51889c)
+[halo-kit] model Qwen/Qwen3-4B-Instruct-2507 cdbee75f17c0
+
+
+Downloading bytes:           |  0.00B            [A
+
+Reconstructing (incomplete total...): |          |  0.00B /  0.00B            [A
+
+
+Reconstructing (incomplete total...):   0%|          |  0.00B / 3.99GB            [A
+
+Reconstructing (incomplete total...):   0%|          |  0.00B / 7.95GB            [A
+
+Reconstructing (incomplete total...):   0%|          |  0.00B / 7.95GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.67MB / 7.95GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.67MB / 8.05GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.67MB / 8.05GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.68MB / 8.06GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.68MB / 8.06GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.69MB / 8.06GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.69MB / 8.06GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.69MB / 8.06GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.70MB / 8.06GB            [A
+
+Reconstructing (incomplete total...):   0%|          | 1.74MB / 8.06GB            [A
+
+Downloading bytes: ▊         |  680MB,   ???B/s  [A
+
+Reconstructing (incomplete total...):   1%|▏         |  116MB / 8.06GB,   ???B/s  [A
+
+
+Reconstructing (incomplete total...):  29%|██▉       | 2.32GB / 8.06GB,  109MB/s  [A
+
+Downloading bytes: ███▏      | 2.62GB,  668MB/s  [A
+
+Reconstructing (incomplete total...):  56%|█████▌    | 4.52GB / 8.06GB, 1.28GB/s  [A
+
+Downloading bytes: █████▊    | 4.71GB, 1.34GB/s  [A
+
+Reconstructing (incomplete total...):  89%|████████▉ | 7.16GB / 8.06GB, 1.65GB/s  [A
+
+Downloading bytes: ████████▍ | 6.82GB, 1.63GB/s  [A
+
+
+Downloading bytes: ██████████| 7.01GB, 1.79GB/s  [A
+
+Download complete: ██████████| 7.01GB, 1.79GB/s  [A
+
+Reconstruction complete: 100%|██████████| 8.06GB / 8.06GB, 1.99GB/s               [A
+Download complete: ██████████| 7.01GB, 1.79GB/s  
+
+Reconstruction complete: 100%|██████████| 8.06GB / 8.06GB, 1.99GB/s  
+[halo-kit] python scripts/benchmarks/reference/compare.py run qwen3-4b-offline-grpo-1gpu --base 4a6c0a60420262c1da8de11b32277a0d1bc1581b --repeats 3 --root /tmp/halo-kit/root --out /tmp/halo-kit/result --timeout 1800
+[compare] scratch root /tmp/halo-kit/root (from --root)
+[compare] qwen3-4b-offline-grpo-1gpu: 12 measured launches and 4 discarded warm-up launches, each a model load and 100 steps. A launch an earlier run of the same base, head and kit finished is read back.
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+12/09/2026 20:31:05 - WARNING - bitsandbytes.backends.cpu.ops - Failed to load CPU gemm_4bit_forward from kernels-community: No module named 'kernels'. Please make sure you already `pip install kernels` and the kernels >= 0.11.1
+
+
+
+
+[data] qwen3-4b-offline-grpo-1gpu seq 6144: 1 data-parallel ranks, sha256 41fa6a12783ba30cac5276b7bb7eaa9315932d2f5ab6157a51f372f50841f5b5
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 head in /tmp/halo-kit/result/6144x1/warm-up-head
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 base in /tmp/halo-kit/result/6144x1/warm-up-base
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 base in /tmp/halo-kit/result/6144x1/base-1
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 head in /tmp/halo-kit/result/6144x1/head-1
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 head in /tmp/halo-kit/result/6144x1/head-2
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 base in /tmp/halo-kit/result/6144x1/base-2
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 base in /tmp/halo-kit/result/6144x1/base-3
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 1 head in /tmp/halo-kit/result/6144x1/head-3
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/warm-up-base
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/warm-up-head
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/head-1
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/base-1
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/base-2
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/head-2
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/head-3
+[compare] qwen3-4b-offline-grpo-1gpu seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/base-3
+qwen3-4b-offline-grpo-1gpu: base 4a6c0a604202, head a8e4cd3ed909
+point                   base samples/s/GPU  head samples/s/GPU  speedup  base GiB  head GiB  checks
+seq 6k, batch 1                       5.44                7.71    1.418      31.5      31.5  finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok
+seq 6k, batch 8                       11.5                36.9    3.203      31.6      45.7  finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok
+gain (geometric mean over 2 of 2 points): 2.131 (+113.1%, 2 points outside noise)
+[compare] wrote /tmp/halo-kit/result/result.json
+[halo-kit] kit status 0
+qwen3-4b-offline-grpo-1gpu: base 4a6c0a604202, head a8e4cd3ed909
+point                   base samples/s/GPU  head samples/s/GPU  speedup  base GiB  head GiB  checks
+seq 6k, batch 1                       5.44                7.71    1.418      31.5      31.5  finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok
+seq 6k, batch 8                       11.5                36.9    3.203      31.6      45.7  finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok
+gain (geometric mean over 2 of 2 points): 2.131 (+113.1%, 2 points outside noise)
+
+result:
+  metric: samples per second per GPU, geometric mean over the reference row's points
+  unit: samples/s/GPU
+  repeats: 3
+  seed: 42
+  baseline: 7.91
+  value: 16.9
+  conditions: 'reference row qwen3-4b-offline-grpo-1gpu (scripts/benchmarks/reference/rows.yaml), 100 steps, one discarded
+    warm-up launch per side per point, 3 interleaved repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b, gain
+    2.1311 (+113.11%): the geometric mean of the speedups of the 2 points both sides fit, a point within noise counted as
+    1.0 (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, step1_loss, loss_mean. Peak
+    allocated GiB, base/head: seq 6k, batch 1 31.5/31.5; seq 6k, batch 8 31.6/45.7. Median seconds from launch to the end
+    of step 1, base/head: seq 6k, batch 1 32.6/33.6; seq 6k, batch 8 34.0/36.9. Median seconds from launch to the start of
+    the measured window, base/head: seq 6k, batch 1 33.4/34.2; seq 6k, batch 8 36.7/37.9. Step-1 gradient norm, the base''s
+    median and range and the head''s median, printed and not judged: seq 6k, batch 1 3.3 (3.3 to 3.3)/3.2; seq 6k, batch 8
+    1.4 (1.4 to 1.4)/1.4. The update record, printed and not judged: the fewest parameters an optimizer step ran over while
+    they held a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 6k,
+    batch 1 398/398, as the first base repeat; seq 6k, batch 8 398/398, as the first base repeat.'
+  points:
+  - label: seq 6k, batch 1
+    baseline: 5.44
+    value: 7.71
+  - label: seq 6k, batch 8
+    baseline: 11.5
+    value: 36.9
+
