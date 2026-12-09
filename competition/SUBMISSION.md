@@ -15,29 +15,33 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-Offline GRPO batches are padded twice: prompts on the left, completions on the right. On the full-logits path every linear layer, MLP and the vocabulary projection ran over that padding. `OfflineGRPOTrainer` now flattens each training batch into one row of real tokens with Halo's own `build_packed_rows`. Positions restart for each row, and the FlashAttention varlen boundaries are passed explicitly instead of being inferred. The vocabulary projection runs only at scored positions, and log-probs return to the stock batch-by-completion layout, so the loss code is unchanged. Under RoPE attention depends only on token distance, so restarting positions at 0 changes only rounding. A gate, `padded_rows_refusal`, keeps the stock path wherever packing could change the step: non-flash backends, families whose attention reads row positions or whose isolation Halo has not measured, MoE balancing, and tensor, context or pipeline splits.
+Offline GRPO batches are padded twice: prompts on the left, completions on the right. On the full-logits path every linear layer, MLP and the vocabulary projection ran over that padding. `OfflineGRPOTrainer` now flattens each training batch into one row of real tokens with Halo's own `build_packed_rows`. Positions restart for each row, and the FlashAttention varlen boundaries are passed explicitly instead of being inferred. The vocabulary projection runs only at scored positions, and log-probs return to the stock batch-by-completion layout, so the loss code is unchanged. Under RoPE attention depends only on token distance, so restarting positions at 0 changes only rounding. A gate, `padded_rows_refusal`, keeps the stock path wherever packing could change the step: non-flash backends, families whose attention reads row positions or whose isolation Halo has not measured, routed-expert models, and tensor, context or pipeline splits.
+
+The row's config recomputes every decoder layer in backward. With `HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1`, a training forward whose activations fit in device memory runs with checkpointing off for that step, so backward recomputes nothing; the same kernels run on the same values. The bound is per model and per rank: activations per real token for a dense flash layer, plus the gathered FSDP2 parameters and the gradient shards still to be allocated, against free memory less 15% of the device. Every rank takes the most constrained rank's answer, all layers or none, and a step that does not fit recomputes. It applies only to dense models on flash attention, outside pipeline parallelism, and refuses `gradient_checkpointing_plan: auto`.
 
 ## Result
 
-On one 8×B300 node at 4,096 tokens and batch 8, throughput rose from 3.28 to 5.88 samples/s/GPU (1.7950×, +79.50%), and peak allocated memory fell from 94.7 to 87.5 GiB. The run used 2 interleaved repeats per side, as README allows for this row, with 100 steps and seed 42. finite_loss, batch_digests, step1_loss and loss_mean passed on every repeat.
+On one 8×B300 node at 4,096 tokens and batch 8, with `HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1` on both sides, throughput rose from 3.25 to 7.36 samples/s/GPU (2.267×, +126.70%). Peak allocated memory rose from 94.7 to 208.9 GiB per GPU of a B300's 268 GiB: the head keeps the activations it no longer recomputes. The run used 2 interleaved repeats per side, as README allows for this row, with 100 steps and seed 42. finite_loss, batch_digests, step1_loss and loss_mean passed on every repeat. An earlier replay of packing alone (401576fa) measured 1.7950× (3.28 to 5.88, peak 94.7 to 87.5 GiB); its result stays in `competition/experiments/muse-glimmer-30b-offline-grpo-fsdp2-401576fa/`.
 
-A float64 CPU test (`tests/cpu/trainers/test_offline_grpo_padding_free.py`) runs the stock padded path at its real left-shifted positions against the packed path, on tiny Qwen3 and Muse Glimmer models. Completion log-probs and every gradient of the DAPO loss match. Changing one row leaves every other row's log-probs bit-identical, on CPU and on one B300 with FA4 (`muse-offline-grpo-b300-isolation.json`).
+A float64 CPU test (`tests/cpu/trainers/test_offline_grpo_padding_free.py`) runs the stock padded path at its real left-shifted positions against the packed path, on tiny Qwen3 and Muse Glimmer models. Completion log-probs and every gradient of the DAPO loss match. Changing one row leaves every other row's log-probs bit-identical, on CPU and on one B300 with FA4 (`muse-offline-grpo-b300-isolation.json`). `tests/cpu/trainers/test_offline_grpo_skip_recompute.py` checks that skipping recompute leaves log-probs, loss and every gradient `torch.equal` to the checkpointed step.
 
 ## How to reproduce
 
 ```bash
-python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-offline-grpo-fsdp2 --point 4096x8
+git clone -b opt/muse-offline-grpo https://github.com/JumbikTank/halo && cd halo
+pip install whitehalo==1.3.0 && whitehalo setup
+whitehalo shell --scratch /mnt/scratch --env HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 -- python scripts/benchmarks/reference/compare.py measure muse-glimmer-30b-offline-grpo-fsdp2 --point 4096x8
 ```
 
-Eight B300 GPUs on one node; about 13 minutes from an empty scratch root and HF cache, the model download and data build included.
+Eight B300 GPUs on one node; about 13 minutes from an empty scratch root and HF cache, the model download and data build included. The reported comparison ran `competition/relaxed_repeats.py run muse-glimmer-30b-offline-grpo-fsdp2 --base 4a6c0a60420262c1da8de11b32277a0d1bc1581b --repeats 2` in the same way (about 40 minutes), then `compare.py report` on its result.
 
 ## What it builds on
 
-Halo's own `build_packed_rows` and segment markers. @Droptops' [opt-hf entry](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) packs Qwen offline GRPO batches the same way on H200 (published Dec 6). No code is reused from it. This change differs in three ways: it keeps the stock bf16 log-prob precision, it refuses MoE balancing and families whose attention reads row positions, and it ships isolation and float64 parity tests that include Muse Glimmer.
+Halo's own `build_packed_rows`, segment markers and `gradient_checkpointing_plan` layer flags. @Droptops' [opt-hf entry](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) packs Qwen offline GRPO batches the same way on H200 (published Dec 6). No packing code is reused from it. This change differs in three ways: it keeps the stock bf16 log-prob precision, it refuses routed experts and families whose attention reads row positions, and it ships isolation and float64 parity tests that include Muse Glimmer. Skipping recompute adapts that entry's [scoped uncheckpointing of decoder layers](https://github.com/Droptops/halo/blob/fa9ef5eac90c31c2d958f076e59c2692f5b24df2/halo/models/families/qwen3.py#L160-L227), rewritten on Halo's layer flags with a per-rank memory bound that ranks agree on.
 
 ## Limits
 
-Enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families whose document isolation Halo has measured and whose attention does not read row positions, with no MoE balancing and no tensor, context or pipeline split. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes.
+Packing is enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families whose document isolation Halo has measured and whose attention does not read row positions, with no routed experts and no tensor, context or pipeline split. The recompute skip trades memory for speed (peak 94.7 to 208.9 GiB per GPU) and applies only to dense models on flash attention; its bound admits about 5,850 real tokens per rank on Muse Glimmer 30B over 8 B300s, and longer micro-batches keep recomputing. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes.
 
 ## Acknowledgment
 
