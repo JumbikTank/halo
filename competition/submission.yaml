@@ -71,26 +71,26 @@ result:
   unit: samples/s/GPU
   repeats: 3
   seed: 42
-  baseline: 12.3
-  value: 21.1
+  baseline: 11.5
+  value: 20.3
   conditions: 'reference row qwen3-4b-offline-grpo-1gpu (scripts/benchmarks/reference/rows.yaml), 100 steps, one discarded
     warm-up launch per side per point, 3 interleaved repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b, gain
-    1.7105 (+71.05%): the geometric mean of the speedups of the 2 points both sides fit, a point within noise counted as 1.0
+    1.7582 (+75.82%): the geometric mean of the speedups of the 2 points both sides fit, a point within noise counted as 1.0
     (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, step1_loss, loss_mean. Peak allocated
     GiB, base/head: seq 6k, batch 1 31.4/31.4; seq 6k, batch 8 31.4/46.0. Median seconds from launch to the end of step 1,
-    base/head: seq 6k, batch 1 50.3/50.1; seq 6k, batch 8 51.1/50.5. Median seconds from launch to the start of the measured
-    window, base/head: seq 6k, batch 1 51.2/50.8; seq 6k, batch 8 52.2/51.4. Step-1 gradient norm, the base''s median and
+    base/head: seq 6k, batch 1 51.5/51.9; seq 6k, batch 8 51.0/51.0. Median seconds from launch to the start of the measured
+    window, base/head: seq 6k, batch 1 52.5/52.6; seq 6k, batch 8 52.1/51.7. Step-1 gradient norm, the base''s median and
     range and the head''s median, printed and not judged: seq 6k, batch 1 3.4 (3.4 to 3.4)/3.4; seq 6k, batch 8 1.4 (1.4 to
     1.4)/1.4. The update record, printed and not judged: the fewest parameters an optimizer step ran over while they held
     a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 6k, batch 1 398/398,
     as the first base repeat; seq 6k, batch 8 398/398, as the first base repeat.'
   points:
   - label: seq 6k, batch 1
-    baseline: 4.97
-    value: 7.98
+    baseline: 4.41
+    value: 7.32
   - label: seq 6k, batch 8
-    baseline: 30.6
-    value: 55.7
+    baseline: 30.1
+    value: 56.0
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
 # ------------------------------------------------------------------------------------------------------------
@@ -167,15 +167,18 @@ writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/qw
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts:
-  - competition/experiments/qwen-offline-grpo-b300-clean-replay.json
+  - competition/experiments/qwen-offline-grpo-v4-b300-clean-replay.json
   - competition/experiments/qwen3-4b-offline-grpo-1gpu/result.json
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu/report.txt
+  - competition/experiments/qwen-offline-grpo-b300-clean-replay.json
+  - competition/experiments/qwen3-4b-offline-grpo-1gpu-b9e11330/result.json
   - competition/experiments/modal_offline_grpo_clean.py
   - competition/experiments/modal_grpo_isolation_b300.py
   - competition/experiments/qwen-offline-grpo-b300-isolation.json
 agents:             # coding agents used
   - {name: "Claude Code", model: "claude-opus-5-5"}
-notes: "Measured on one Modal B300 GPU (app ap-okb4ZCjD45snVAPku2BPAu) with the unmodified reference kit on commit b9e113304fa6addba516acb7830a08c3624a5cbe, checked out clean over the pinned base, with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 in front of the command on both sides as README allows (the base ignores it). The Modal driver (modal_offline_grpo_clean.py) set three environment settings, the same for base and head: the container's ephemeral port range written to 32768-60999 before launch, so Halo's own port allocator admits torchrun under gVisor; EP_DISABLE_GIN=1; and NCCL_SOCKET_IFNAME=lo. qwen3-4b-offline-grpo-1gpu/result.json is the receipt's `reference` field, from which compare.py report prints section 3; the receipt keeps every launch's loss and step-time traces. Step-1 loss was 0.872763 on all six batch-1 launches, base and head, and 0.114940 on the three base and 0.115120 on the three head batch-8 launches. The base's batch-1 rate differs between hosts (8.13 and 5.14 in earlier runs, 4.97 here); both sides of each run share one host. The B300 isolation check (modal_grpo_isolation_b300.py, qwen-offline-grpo-b300-isolation.json) ran on the packing commit 401576fa3115eee83f088eada10352670891d1ef, an ancestor of the measured commit."
-limitations: "Packing is enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families whose document isolation Halo has measured and whose attention does not read row positions, with no MoE balancing and no tensor, context or pipeline split. Recompute skipping needs the HALO_ flag, refuses routed-expert models, pipeline runs and the checkpointing plan, and engages only when the step's activations fit with 15% headroom; it raises peak memory by the activations it keeps. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes."
+notes: "Measured on one Modal B300 GPU (app ap-x7KDxrRQhnVNDvyyzzd2U8, provider wall 1365 s) with the unmodified reference kit on commit 933feedc13dd4c171e72f296585b8695187d6758, checked out clean over the pinned base, with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 in front of the command on both sides as README allows (the base ignores it). 933feedc is the earlier entry b9e113304fa6addba516acb7830a08c3624a5cbe plus two refusals for configurations the judges may run that our row does not: padded_rows_refusal now keeps routed-expert models on the padded path, because bf16 routing can flip with the flattened row's GEMM shapes (on Gemma reward, flattening moved step-1 loss by 3.3%), and the recompute skip now requires a flash attention backend, the one its memory bound was measured with. The Qwen row takes the same packed, flash path as before. The Modal driver (modal_offline_grpo_clean.py) set three environment settings, the same for base and head: the container's ephemeral port range written to 32768-60999 before launch, so Halo's own port allocator admits torchrun under gVisor; EP_DISABLE_GIN=1; and NCCL_SOCKET_IFNAME=lo. qwen3-4b-offline-grpo-1gpu/result.json is the `reference` field of the receipt qwen-offline-grpo-v4-b300-clean-replay.json, from which compare.py report printed section 3 (report.txt); the receipt keeps every launch's loss and step-time traces. Step-1 loss was 0.872763 on all six batch-1 launches, base and head, and 0.114940 on the three base and 0.115120 on the three head batch-8 launches. The base's batch-1 rate differs between hosts (8.13, 5.14 and 4.97 in earlier runs, 4.41 here); both sides of each run share one host. The earlier replay of b9e11330 (gain 1.7105, app ap-okb4ZCjD45snVAPku2BPAu) is kept as qwen3-4b-offline-grpo-1gpu-b9e11330/result.json with its receipt qwen-offline-grpo-b300-clean-replay.json. The B300 isolation check (modal_grpo_isolation_b300.py, qwen-offline-grpo-b300-isolation.json) ran on the packing commit 401576fa3115eee83f088eada10352670891d1ef, an ancestor of the measured commit."
+limitations: "Packing is enabled only on the full-logits offline GRPO path with FlashAttention 2/3/4, for families without routed experts whose document isolation Halo has measured and whose attention does not read row positions, with no tensor, context or pipeline split; routed-expert models stay on the padded path. Recompute skipping needs the HALO_ flag and a flash attention backend, refuses routed-expert models, pipeline runs and the checkpointing plan, and engages only when the step's activations fit with 15% headroom; it raises peak memory by the activations it keeps. bf16 runs are not bit-identical to the base: the packed row restarts positions at 0 and runs other GEMM shapes."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

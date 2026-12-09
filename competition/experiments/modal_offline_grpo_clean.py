@@ -3,7 +3,7 @@
 The container's ephemeral port range is written to the Linux default, 32768-60999, before launch: gVisor defaults to
 16000-65535, which Halo's unmodified port allocator refuses. Both sides also run with EP_DISABLE_GIN=1 and
 NCCL_SOCKET_IFNAME=lo, and with HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1 in front of the command (the base ignores it).
-Build the bundle first, at the candidate HEAD: `git bundle create /tmp/halo-qwen-v3.bundle HEAD ^<BASE>`.
+Build the bundle first, at the candidate HEAD: `git bundle create /tmp/halo-qwen-v4.bundle HEAD ^<BASE>`.
 Then: `modal run --detach modal_offline_grpo_clean.py --target qwen-grpo --receipt out.json`. Every run's result
 directory lands on the volume halo-reward-receipts before parsing, and result.json is printed to the app log.
 """
@@ -40,12 +40,12 @@ class Target(NamedTuple):
 
 TARGETS = {
     "qwen-grpo": Target(
-        "b9e113304fa6addba516acb7830a08c3624a5cbe",
+        "933feedc13dd4c171e72f296585b8695187d6758",
         "Qwen/Qwen3-4B-Instruct-2507",
         "cdbee75f17c01a7cc42f958dc650907174af0554",
         "qwen3-4b-offline-grpo-1gpu",
         "Offline GRPO: skipping activation recompute where the step fits in memory",
-        Path("/tmp/halo-qwen-v3.bundle"),
+        Path("/tmp/halo-qwen-v4.bundle"),
         gpus=1,
         env=(("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE", "1"),),
     ),

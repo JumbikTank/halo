@@ -10,9 +10,9 @@
   "cpus_pinned": null,
   "warm_up": "point",
   "base_commit": "4a6c0a60420262c1da8de11b32277a0d1bc1581b",
-  "head_commit": "b9e113304fa6addba516acb7830a08c3624a5cbe",
+  "head_commit": "933feedc13dd4c171e72f296585b8695187d6758",
   "head": {
-    "commit": "b9e113304fa6addba516acb7830a08c3624a5cbe",
+    "commit": "933feedc13dd4c171e72f296585b8695187d6758",
     "modified": false,
     "changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
@@ -356,14 +356,14 @@
       "base_peak_allocated_gib": 31.43467426300049,
       "head_fits": true,
       "head_peak_allocated_gib": 31.43467426300049,
-      "base_rate": 4.965467744731877,
+      "base_rate": 4.4070113778381,
       "base_repeats": [
-        5.239785446245089,
-        4.897779596120946,
-        4.965467744731877
+        4.367531231526833,
+        4.4070113778381,
+        4.474907235287138
       ],
-      "base_time_to_first_step_s": 50.300453662872314,
-      "base_time_to_window_s": 51.162561655044556,
+      "base_time_to_first_step_s": 51.471327781677246,
+      "base_time_to_window_s": 52.479538917541504,
       "base_step1_grad_norm": 3.4375,
       "base_step1_grad_norm_range": [
         3.4375,
@@ -371,50 +371,50 @@
       ],
       "base_launches": [
         {
-          "samples_per_second_per_gpu": 5.239785446245089,
+          "samples_per_second_per_gpu": 4.367531231526833,
           "peak_mem_allocated_gib": 31.43467426300049,
           "peak_mem_reserved_gib": 32.037109375,
-          "time_to_first_step_s": 49.57862687110901,
-          "time_to_window_s": 50.44459080696106,
+          "time_to_first_step_s": 57.54874801635742,
+          "time_to_window_s": 58.62604069709778,
           "step1_loss": 0.8727632164955139,
-          "loss_mean": 0.009825287668993979,
+          "loss_mean": 0.010250471908636767,
           "step1_grad_norm": 3.4375,
-          "grad_norm_median": 2.484375,
+          "grad_norm_median": 2.40625,
           "dir": "/tmp/halo-reward-clean/result/6144x1/base-1"
         },
         {
-          "samples_per_second_per_gpu": 4.897779596120946,
+          "samples_per_second_per_gpu": 4.4070113778381,
           "peak_mem_allocated_gib": 31.43467426300049,
           "peak_mem_reserved_gib": 32.037109375,
-          "time_to_first_step_s": 50.43470025062561,
-          "time_to_window_s": 51.420592069625854,
+          "time_to_first_step_s": 50.689183473587036,
+          "time_to_window_s": 51.74240040779114,
           "step1_loss": 0.8727632164955139,
-          "loss_mean": 0.010130564973811911,
+          "loss_mean": 0.009392071026142198,
           "step1_grad_norm": 3.4375,
-          "grad_norm_median": 2.296875,
+          "grad_norm_median": 2.21875,
           "dir": "/tmp/halo-reward-clean/result/6144x1/base-2"
         },
         {
-          "samples_per_second_per_gpu": 4.965467744731877,
+          "samples_per_second_per_gpu": 4.474907235287138,
           "peak_mem_allocated_gib": 31.43467426300049,
           "peak_mem_reserved_gib": 32.037109375,
-          "time_to_first_step_s": 50.300453662872314,
-          "time_to_window_s": 51.162561655044556,
+          "time_to_first_step_s": 51.471327781677246,
+          "time_to_window_s": 52.479538917541504,
           "step1_loss": 0.8727632164955139,
-          "loss_mean": 0.00975712953191815,
+          "loss_mean": 0.009788359430703249,
           "step1_grad_norm": 3.4375,
           "grad_norm_median": 2.296875,
           "dir": "/tmp/halo-reward-clean/result/6144x1/base-3"
         }
       ],
-      "head_rate": 7.984659121161735,
+      "head_rate": 7.32363398515433,
       "head_repeats": [
-        7.984659121161735,
-        7.58358264349964,
-        8.131936920435514
+        7.248091936269172,
+        7.32363398515433,
+        7.344269926005011
       ],
-      "head_time_to_first_step_s": 50.13613963127136,
-      "head_time_to_window_s": 50.77313446998596,
+      "head_time_to_first_step_s": 51.85468077659607,
+      "head_time_to_window_s": 52.560646533966064,
       "head_step1_grad_norm": 3.4375,
       "head_step1_grad_norm_range": [
         3.4375,
@@ -422,45 +422,45 @@
       ],
       "head_launches": [
         {
-          "samples_per_second_per_gpu": 7.984659121161735,
+          "samples_per_second_per_gpu": 7.248091936269172,
           "peak_mem_allocated_gib": 31.43467426300049,
           "peak_mem_reserved_gib": 32.4765625,
-          "time_to_first_step_s": 49.2825129032135,
-          "time_to_window_s": 49.876113176345825,
+          "time_to_first_step_s": 51.28971719741821,
+          "time_to_window_s": 51.98291349411011,
           "step1_loss": 0.8727632164955139,
-          "loss_mean": 0.009237176164834186,
+          "loss_mean": 0.009061765264381062,
           "step1_grad_norm": 3.4375,
-          "grad_norm_median": 2.453125,
+          "grad_norm_median": 2.234375,
           "dir": "/tmp/halo-reward-clean/result/6144x1/head-1"
         },
         {
-          "samples_per_second_per_gpu": 7.58358264349964,
+          "samples_per_second_per_gpu": 7.32363398515433,
           "peak_mem_allocated_gib": 31.43467426300049,
           "peak_mem_reserved_gib": 32.4765625,
-          "time_to_first_step_s": 53.7662193775177,
-          "time_to_window_s": 54.381407737731934,
+          "time_to_first_step_s": 51.85468077659607,
+          "time_to_window_s": 52.560646533966064,
           "step1_loss": 0.8727632164955139,
-          "loss_mean": 0.009345224710425945,
+          "loss_mean": 0.00909949214470507,
           "step1_grad_norm": 3.4375,
-          "grad_norm_median": 2.296875,
+          "grad_norm_median": 2.328125,
           "dir": "/tmp/halo-reward-clean/result/6144x1/head-2"
         },
         {
-          "samples_per_second_per_gpu": 8.131936920435514,
+          "samples_per_second_per_gpu": 7.344269926005011,
           "peak_mem_allocated_gib": 31.43467426300049,
           "peak_mem_reserved_gib": 32.4765625,
-          "time_to_first_step_s": 50.13613963127136,
-          "time_to_window_s": 50.77313446998596,
+          "time_to_first_step_s": 51.864845991134644,
+          "time_to_window_s": 52.5715069770813,
           "step1_loss": 0.8727632164955139,
-          "loss_mean": 0.009581409846291397,
+          "loss_mean": 0.00978003457339123,
           "step1_grad_norm": 3.4375,
-          "grad_norm_median": 2.3125,
+          "grad_norm_median": 2.40625,
           "dir": "/tmp/halo-reward-clean/result/6144x1/head-3"
         }
       ],
-      "noise_margin": 0.13735195669970962,
+      "noise_margin": 0.03854663300071409,
       "within_noise": false,
-      "speedup": 1.6080376576069946,
+      "speedup": 1.661814176832692,
       "checks": {
         "finite_loss": {
           "pass": true,
@@ -485,9 +485,9 @@
         },
         "loss_mean": {
           "pass": true,
-          "base_mean": 0.00990432739157468,
-          "head_mean": 0.009387936907183843,
-          "allowed": 0.0006977066657955685,
+          "base_mean": 0.009810300788494071,
+          "head_mean": 0.00931376399415912,
+          "allowed": 0.0015496432218855462,
           "outside": []
         }
       },
@@ -510,14 +510,14 @@
       "base_peak_allocated_gib": 31.434839248657227,
       "head_fits": true,
       "head_peak_allocated_gib": 45.96514272689819,
-      "base_rate": 30.629947014003655,
+      "base_rate": 30.11724789962738,
       "base_repeats": [
-        30.091930748659014,
-        30.733216186710212,
-        30.629947014003655
+        30.12526025460537,
+        30.11724789962738,
+        29.723840948488068
       ],
-      "base_time_to_first_step_s": 51.059126138687134,
-      "base_time_to_window_s": 52.19751524925232,
+      "base_time_to_first_step_s": 50.95336651802063,
+      "base_time_to_window_s": 52.140923261642456,
       "base_step1_grad_norm": 1.375,
       "base_step1_grad_norm_range": [
         1.375,
@@ -525,50 +525,50 @@
       ],
       "base_launches": [
         {
-          "samples_per_second_per_gpu": 30.091930748659014,
+          "samples_per_second_per_gpu": 30.12526025460537,
           "peak_mem_allocated_gib": 31.434839248657227,
           "peak_mem_reserved_gib": 34.94921875,
-          "time_to_first_step_s": 53.14577579498291,
-          "time_to_window_s": 54.29662203788757,
+          "time_to_first_step_s": 50.95336651802063,
+          "time_to_window_s": 52.140923261642456,
           "step1_loss": 0.11493950337171555,
-          "loss_mean": -0.12122195649473468,
+          "loss_mean": -0.1190128174676287,
           "step1_grad_norm": 1.375,
-          "grad_norm_median": 1.21875,
+          "grad_norm_median": 1.2578125,
           "dir": "/tmp/halo-reward-clean/result/6144x8/base-1"
         },
         {
-          "samples_per_second_per_gpu": 30.733216186710212,
+          "samples_per_second_per_gpu": 30.11724789962738,
           "peak_mem_allocated_gib": 31.434839248657227,
           "peak_mem_reserved_gib": 34.94921875,
-          "time_to_first_step_s": 50.17047452926636,
-          "time_to_window_s": 51.441335678100586,
+          "time_to_first_step_s": 50.28967905044556,
+          "time_to_window_s": 51.45036005973816,
           "step1_loss": 0.11493950337171555,
-          "loss_mean": -0.11827289426906241,
+          "loss_mean": -0.11972200480581384,
           "step1_grad_norm": 1.375,
-          "grad_norm_median": 1.265625,
+          "grad_norm_median": 1.2734375,
           "dir": "/tmp/halo-reward-clean/result/6144x8/base-2"
         },
         {
-          "samples_per_second_per_gpu": 30.629947014003655,
+          "samples_per_second_per_gpu": 29.723840948488068,
           "peak_mem_allocated_gib": 31.434839248657227,
           "peak_mem_reserved_gib": 34.94921875,
-          "time_to_first_step_s": 51.059126138687134,
-          "time_to_window_s": 52.19751524925232,
+          "time_to_first_step_s": 51.039984703063965,
+          "time_to_window_s": 52.22685122489929,
           "step1_loss": 0.11493950337171555,
-          "loss_mean": -0.11861621247453973,
+          "loss_mean": -0.11709003649755484,
           "step1_grad_norm": 1.375,
-          "grad_norm_median": 1.25,
+          "grad_norm_median": 1.1875,
           "dir": "/tmp/halo-reward-clean/result/6144x8/base-3"
         }
       ],
-      "head_rate": 55.732468168137174,
+      "head_rate": 56.024532671661916,
       "head_repeats": [
-        54.42968985459576,
-        57.243503833380416,
-        55.732468168137174
+        56.05404305823993,
+        56.024532671661916,
+        55.57015113293695
       ],
-      "head_time_to_first_step_s": 50.45050525665283,
-      "head_time_to_window_s": 51.42007327079773,
+      "head_time_to_first_step_s": 50.990219831466675,
+      "head_time_to_window_s": 51.73269748687744,
       "head_step1_grad_norm": 1.3671875,
       "head_step1_grad_norm_range": [
         1.3671875,
@@ -576,45 +576,45 @@
       ],
       "head_launches": [
         {
-          "samples_per_second_per_gpu": 54.42968985459576,
+          "samples_per_second_per_gpu": 56.05404305823993,
           "peak_mem_allocated_gib": 45.96514272689819,
           "peak_mem_reserved_gib": 46.134765625,
-          "time_to_first_step_s": 50.45050525665283,
-          "time_to_window_s": 51.53335642814636,
+          "time_to_first_step_s": 50.990219831466675,
+          "time_to_window_s": 51.73269748687744,
           "step1_loss": 0.11512023955583572,
-          "loss_mean": -0.11917912258268004,
+          "loss_mean": -0.11620001973951179,
           "step1_grad_norm": 1.3671875,
-          "grad_norm_median": 1.25,
+          "grad_norm_median": 1.2578125,
           "dir": "/tmp/halo-reward-clean/result/6144x8/head-1"
         },
         {
-          "samples_per_second_per_gpu": 57.243503833380416,
+          "samples_per_second_per_gpu": 56.024532671661916,
           "peak_mem_allocated_gib": 45.96514272689819,
           "peak_mem_reserved_gib": 46.134765625,
-          "time_to_first_step_s": 50.68248391151428,
-          "time_to_window_s": 51.42007327079773,
+          "time_to_first_step_s": 51.69447350502014,
+          "time_to_window_s": 52.42634558677673,
           "step1_loss": 0.11512023955583572,
-          "loss_mean": -0.11972447453452406,
+          "loss_mean": -0.11669699725403328,
           "step1_grad_norm": 1.3671875,
-          "grad_norm_median": 1.2421875,
+          "grad_norm_median": 1.2265625,
           "dir": "/tmp/halo-reward-clean/result/6144x8/head-2"
         },
         {
-          "samples_per_second_per_gpu": 55.732468168137174,
+          "samples_per_second_per_gpu": 55.57015113293695,
           "peak_mem_allocated_gib": 45.96514272689819,
           "peak_mem_reserved_gib": 46.134765625,
-          "time_to_first_step_s": 49.96288275718689,
-          "time_to_window_s": 50.74663758277893,
+          "time_to_first_step_s": 50.80143141746521,
+          "time_to_window_s": 51.562012672424316,
           "step1_loss": 0.11512023955583572,
-          "loss_mean": -0.11892815021300604,
+          "loss_mean": -0.11764909142647127,
           "step1_grad_norm": 1.3671875,
-          "grad_norm_median": 1.2265625,
+          "grad_norm_median": 1.2734375,
           "dir": "/tmp/halo-reward-clean/result/6144x8/head-3"
         }
       ],
-      "noise_margin": 0.08188122504316922,
+      "noise_margin": 0.017274286896380924,
       "within_noise": false,
-      "speedup": 1.8195417753304288,
+      "speedup": 1.8602142154016361,
       "checks": {
         "finite_loss": {
           "pass": true,
@@ -639,9 +639,9 @@
         },
         "loss_mean": {
           "pass": true,
-          "base_mean": -0.11937035441277893,
-          "head_mean": -0.11927724911007005,
-          "allowed": 0.004369377633164099,
+          "base_mean": -0.11860828625699914,
+          "head_mean": -0.1168487028066721,
+          "allowed": 0.004066897087264685,
           "outside": []
         }
       },
@@ -658,14 +658,14 @@
     }
   ],
   "verdict": {
-    "gain": 1.7105238070019415,
+    "gain": 1.7582179486912715,
     "points_measured": 2,
     "points_outside_noise": 2,
     "points_fit_on_head_only": [],
     "failed": [],
     "pass": true
   },
-  "wall_seconds": 1265.3,
-  "launch_seconds": 1173.5,
+  "wall_seconds": 1288.4,
+  "launch_seconds": 1199.3,
   "launches": 16
 }
