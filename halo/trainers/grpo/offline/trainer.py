@@ -52,6 +52,7 @@ from halo.kernels.logprobs import LABEL_IGNORE_INDEX, loss_token_counts_per_row
 from halo.model_loading.parallel.frozen_models import place_and_freeze
 from halo.model_loading.parallel.peft_setup import peft_bf16_autocast, prepare_policy_model
 from halo.model_loading.parallel.whole_model import resolve_trainer_model
+from halo.models.attention.selection import effective_attn_implementation, is_flash_attn_implementation
 from halo.models.gradient_checkpointing_plan import checkpointing_off
 from halo.models.introspection.config_access import text_config
 from halo.models.introspection.context_window import is_bounded_length
@@ -327,9 +328,7 @@ class OfflineGRPOTrainer(
         self._reject_unreproducible_chunked_head()
         self._verify_full_logits_fit(self._loss_logits_width())
         self._padded_rows_reason = (
-            padded_rows_refusal(
-                self.accelerator.unwrap_model(self.model).config, self.parallelism_config, self._moe_balancing
-            )
+            padded_rows_refusal(self.accelerator.unwrap_model(self.model).config, self.parallelism_config)
             if self._scores_full_logits
             else "the chunked or pipeline scorer forwards the rows"
         )
@@ -348,9 +347,9 @@ class OfflineGRPOTrainer(
                 self.ref_model = None
 
     def _resolve_recompute_skip(self) -> bool:
-        """The switch applies to a dense model trained with checkpointing outside PP, whose stages forward alone;
-        CP's scorer never reaches the scope. The bound is a dense measurement, so a routed-expert model keeps its
-        recompute. The checkpointing plan chooses the recomputed layers for the whole run, so the two are refused
+        """The switch applies to a dense model on a flash attention backend trained with checkpointing outside PP,
+        whose stages forward alone; CP's scorer never reaches the scope. The bound is a dense flash measurement, so a
+        routed-expert model, and eager or SDPA attention that may keep ``[S, S]`` scores, keep their recompute. The checkpointing plan chooses the recomputed layers for the whole run, so the two are refused
         together."""
         model_config = text_config(self.accelerator.unwrap_model(self.model).config)
         if not (
@@ -358,6 +357,7 @@ class OfflineGRPOTrainer(
             and self.args.gradient_checkpointing
             and self._pp_runner is None
             and not has_routed_experts(model_config)
+            and is_flash_attn_implementation(effective_attn_implementation(model_config))
         ):
             return False
         if any(isinstance(cb, GradientCheckpointingPlanCallback) for cb in self.callback_handler.callbacks):
