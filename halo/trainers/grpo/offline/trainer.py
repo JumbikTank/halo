@@ -54,7 +54,7 @@ from halo.runtime.ranks import is_global_main_process
 from halo.trainers.construction.training_args_overrides import keep_all_dataset_columns
 from halo.trainers.distributed_trainer import DistributedTrainerMixin
 from halo.trainers.full_logits_memory import LogitsWidth
-from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin
+from halo.trainers.grpo.logprob_scoring import LogprobScoringMixin, rows_forward_densely
 from halo.trainers.grpo.objective.advantages import GROUP_ADVANTAGE_METHODS
 from halo.trainers.grpo.objective.offline_loss import (
     LOSS_TYPES,
@@ -68,6 +68,7 @@ from halo.trainers.grpo.offline.group_rows import tokenize_offline_splits
 from halo.trainers.grpo.offline.group_sampler import GroupedLoaderMixin
 from halo.trainers.grpo.offline.offline_rules import (
     forwards_rows_alone,
+    packed_rows_refusal,
     reject_encoder_decoder,
     reject_offline_cp_options,
     reject_offline_pp_options,
@@ -102,6 +103,8 @@ class OfflineGRPOTrainer(
     POLICY_GRADIENT_LOSS = True
     # Each micro-batch divides by its share of the step's denominator, so the parent's grad-accum division stands.
     LOSS_IS_OWN_MEAN = True
+    # Why the chunked scorer forwards each training row alone; None forwards a micro-batch's rows as one packed row.
+    _packed_rows_reason: str | None = "the packed-rows gate has not run"
 
     # Buffered per-sample key → logged sign prefixes (unclamped: negative side only, where it binds).
     _SIGN_METRIC_KEYS = {
@@ -289,6 +292,20 @@ class OfflineGRPOTrainer(
         self._cache_group_ids(train_dataset, eval_dataset)
         self._configure_distributed_modes()
         self._reject_unreproducible_chunked_head()
+        unwrapped = self.accelerator.unwrap_model(self.model)
+        self._packed_rows_reason = (
+            packed_rows_refusal(
+                unwrapped.config,
+                self.parallelism_config,
+                rows_alone=rows_forward_densely(unwrapped, self.args.per_device_train_batch_size),
+                moe_balancing=self._moe_balancing,
+            )
+            if self._use_chunked_grpo_logprobs and self._pp_runner is None
+            else "the full-logits or pipeline scorer forwards the rows"
+        )
+        self._packs_microbatches = self._packed_rows_reason is None
+        if self._packs_microbatches and is_global_main_process():
+            logger.info("Offline GRPO: scoring each rank's rows as one packed row")
         self._verify_full_logits_fit(self._loss_logits_width())
         if self._precompute_reference:
             self.train_dataset = self._precompute_reference_logps(self.train_dataset, "training")

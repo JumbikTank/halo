@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 from datasets import Dataset, DatasetDict
-from transformers import Gemma2Config, GemmaConfig, PretrainedConfig, Qwen3Config
+from transformers import Gemma2Config, GemmaConfig, PretrainedConfig, Qwen3Config, Qwen3MoeConfig
 
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.entrypoints import model_setup
@@ -59,11 +59,17 @@ def _blackwell(checkpoint_config):
 
 
 def _requested_attn(
-    rel_path: str, yaml_body: str, tmp_path: Path, parallelism_config=None, checkpoint_config=None
+    rel_path: str,
+    yaml_body: str,
+    tmp_path: Path,
+    parallelism_config=None,
+    checkpoint_config=None,
+    offline_checkpoint_config=None,
 ) -> str | None:
     """The attention implementation the model load would resolve under, on a Blackwell host whose checkpoint has
-    ``checkpoint_config`` when given. ``load_model_and_tokenizer`` falls back to
-    ``model_config.attn_implementation``, so the effective request is what counts."""
+    ``checkpoint_config`` when given. ``offline_checkpoint_config`` is the checkpoint offline GRPO reads off Blackwell.
+    ``load_model_and_tokenizer`` falls back to ``model_config.attn_implementation``, so the effective request is what
+    counts."""
     module = _load_script_module(rel_path)
     config = tmp_path / "config.yaml"
     config.write_text(
@@ -104,6 +110,9 @@ def _requested_attn(
             stack.enter_context(mock.patch.object(module, "load_script_datasets", return_value=(splits, False)))
         if checkpoint_config is not None:
             stack.enter_context(_blackwell(checkpoint_config))
+        if offline_checkpoint_config is not None:
+            fetch = mock.patch.object(module, "fetch_checkpoint_config", return_value=offline_checkpoint_config)
+            stack.enter_context(fetch)
         # The log tee redirects the process's stdout/stderr fds, so keep it out of the test process.
         stack.enter_context(mock.patch("halo.entrypoints.script.install_log_tee"))
         stack.enter_context(mock.patch.object(sys, "argv", ["prog", str(config)]))
@@ -116,6 +125,24 @@ def _requested_attn(
 def test_unpinned_config_requests_the_padded_workload_backend(script, tmp_path):
     """Padded GRPO batches would land on FA4's varlen path."""
     assert _requested_attn(script, "", tmp_path) == "sdpa"
+
+
+@pytest.mark.parametrize(
+    ("yaml_body", "checkpoint_config", "expected"),
+    [
+        ("use_chunked_grpo_logprobs: true\nmoe_balancing: none\n", Qwen3MoeConfig(), None),
+        ("use_chunked_grpo_logprobs: true\nmoe_balancing: bias_update\n", Qwen3MoeConfig(), "sdpa"),
+        ("use_chunked_grpo_logprobs: true\nattn_implementation: sdpa\n", Qwen3Config(), "sdpa"),
+    ],
+    ids=["chunked-packs", "balanced-moe-stays-padded", "pinned-sdpa"],
+)
+def test_offline_grpo_off_blackwell_asks_for_flash_where_its_chunked_rows_pack(
+    yaml_body, checkpoint_config, expected, tmp_path
+):
+    """SDPA reads no varlen set, so a chunked run the gate would pack takes the loader's flash pick; a balancing
+    histogram over the padded forward and a pin keep SDPA."""
+    got = _requested_attn("grpo/offline.py", yaml_body, tmp_path, offline_checkpoint_config=checkpoint_config)
+    assert got == expected
 
 
 # Gemma 2 27B's attention: 128-wide heads, which FA4's general kernel runs, and a logit softcap.
