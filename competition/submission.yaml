@@ -158,6 +158,9 @@ builds_on:          # anyone else's published work you reused. You only get cred
   - "https://github.com/huggingface/trl"
   - "https://github.com/josepha-mayo/halo/tree/34453943efa569e93cf8ce6976416f4ea20654c4"
   - "https://github.com/mevlanayalcin/halo/tree/8d9febc00e0fc1798d6b15c61e45b313fecd8e46"
+  - "https://github.com/raunak2007/halo/tree/a98ce7c5c17ede100020d86964801bfd024fe7b6"
+  - "https://github.com/avikj/halo/tree/cc8934b39771a4d5095f3df9e92d07058b4e6625"
+  - "https://github.com/alexgaoth/halo/tree/77e4a6098a5ed917f7e7daf1c34974304d770ff7"
 writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/inkling-bulk-bake.md"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
