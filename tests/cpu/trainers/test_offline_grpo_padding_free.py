@@ -18,7 +18,7 @@ from transformers import modeling_flash_attention_utils as flash_utils
 from halo.data.collators.offline_grpo import OfflineGRPODataCollatorWithPadding
 from halo.models.segment_markers import flattened_document_positions
 from halo.trainers.grpo.objective.offline_loss import offline_loss, offline_token_objective
-from halo.trainers.grpo.offline.offline_rules import padded_attn_for_flattened_rows, padded_rows_refusal
+from halo.trainers.grpo.offline.offline_rules import padded_rows_refusal, padded_rows_refusal_before_load
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 from tests.common.offline_grpo import ROW_POSITION_FAMILIES
 from tests.common.packed_flash_varlen import set_attn_implementation
@@ -223,33 +223,16 @@ def test_the_gate_flattens_only_where_the_forward_stays_the_same(name, attention
         assert reason is not None and refusal in reason
 
 
-# name: (model, requested, pinned, parallel modes, full logits, the attention asked for at load)
-REQUESTS = {
-    "hopper_flattens": ("qwen3", "sdpa", None, {}, True, None),
-    "composite_flattens": ("muse_glimmer", "sdpa", None, {}, True, None),
-    "moe_stays_padded": ("qwen3_moe", "sdpa", None, {}, True, "sdpa"),
-    "row_positions_stay_padded": ("mistral4", "sdpa", None, {}, True, "sdpa"),
-    "segment_markers_stay_padded": ("qwen3_5", "sdpa", None, {}, True, "sdpa"),
-    "context_parallel_stays": ("qwen3", "sdpa", None, {"is_cp_mode": True}, True, "sdpa"),
-    "chunked_scorer_stays": ("qwen3", "sdpa", None, {}, False, "sdpa"),
-    "pinned_sdpa_stays": ("qwen3", "sdpa", "sdpa", {}, True, "sdpa"),
-    "blackwell_default_kept": ("qwen3", None, None, {}, True, None),
-    "fa2_kept": ("qwen3", FLASH, None, {}, True, FLASH),
-}
-
-
 @pytest.mark.parametrize(
-    ("name", "requested", "pinned", "modes", "full_logits", "asked"), list(REQUESTS.values()), ids=list(REQUESTS)
+    ("name", "modes"), [(name, modes) for name, attention, modes, _ in GATES.values() if attention == FLASH]
 )
-def test_sdpa_gives_way_to_flash_only_where_the_rows_would_flatten(name, requested, pinned, modes, full_logits, asked):
-    """Off Blackwell the padded-batch default is SDPA, which reads no varlen set; a run the gate would flatten but for
-    that asks for the loader's flash pick, and every run the gate keeps padded keeps SDPA."""
-    parallelism = _parallelism(**modes)
+def test_the_verdict_before_the_load_is_the_flash_gates(name, modes):
+    """Off Blackwell the script asks for a flash kernel in place of SDPA from this verdict on the checkpoint config, so
+    it must admit exactly the runs the gate flattens once a flash kernel is loaded."""
     config = _config(name)
-    assert padded_attn_for_flattened_rows(requested, pinned, config, parallelism, full_logits=full_logits) == asked
-    if asked is None and requested == "sdpa":
-        set_attn_implementation(config, FLASH)
-        assert padded_rows_refusal(config, parallelism) is None
+    before = padded_rows_refusal_before_load(config, _parallelism(**modes))
+    set_attn_implementation(config, FLASH)
+    assert before == padded_rows_refusal(config, _parallelism(**modes))
 
 
 if __name__ == "__main__":
