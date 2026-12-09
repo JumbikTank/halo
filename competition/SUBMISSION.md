@@ -24,7 +24,7 @@ Three smaller changes cut the rest of the step's work without changing what it c
 - With one process and Halo's `AdamWBF16`, the gradient clip computes torch's norm and coefficient as `clip_grad_norm_` does and hands the coefficient to the optimizer's fused kernel, which applies it as the multiply would, instead of first multiplying every gradient in a separate pass. On a B300 over 3 steps, parameters and both moments are bitwise equal to clip-then-step. Any other optimizer, an infinite threshold, a loss scaler or a parallel run keeps the stock clip.
 - A batch with no padding (at batch 1, every batch) now also takes the padding-free varlen forward with a one-segment varlen set, so transformers no longer runs its per-layer packed-row check: 36 fewer device syncs per step. The FA4 forward is bitwise equal; the backward differs at rounding level, as two dense FA4 backwards do.
 
-At batch 8 the step is GPU-bound, and most of the gain there comes from no longer recomputing a forward in backward. Batch 1 is plausibly bound by the host: its base rate varies across hosts, so compare the two sides of one run only. A same-host A/B against the previous commit 933feedc measured 1.043× on the batch-1 median step and about 1.023× at batch 8.
+At batch 8 the step is GPU-bound: packing gives the larger share of the gain there, and no longer recomputing a forward in backward most of the rest. Batch 1 is plausibly bound by the host: its base rate varies across hosts, so compare the two sides of one run only. A same-host A/B against the previous commit 933feedc measured 1.043× on the batch-1 median step and about 1.023× at batch 8.
 
 ## Result
 
