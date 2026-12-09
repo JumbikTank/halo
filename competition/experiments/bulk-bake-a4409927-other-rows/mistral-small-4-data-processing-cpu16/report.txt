@@ -1,0 +1,25 @@
+mistral-small-4-data-processing-cpu16: base 4a6c0a604202, head a44099275783
+CPU only: 16 map workers on CPUs 0-15
+point                          base rows/s         head rows/s  speedup  checks
+whole sample                       3,271.5            28,417.2    8.686  inputs ok, batch_digests ok, cold_launches ok, whole_launch ok
+gain (geometric mean over 1 of 1 points): 8.686 (+768.6%, 1 points outside noise)
+
+result:
+  metric: rows per second over the whole pinned text sample, on 16 pinned CPUs
+  unit: rows/s
+  repeats: 3
+  baseline: 3271.5
+  value: 28417.2
+  conditions: 'reference row mistral-small-4-data-processing-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16
+    map workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved
+    repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b, gain 8.6863 (+768.63%): the geometric mean of the speedups
+    of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every
+    repeat: inputs, batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the
+    head''s warm-up launch: whole sample 55.2/30.1, 31.4. Seconds the head''s median saves in the clock and from launch to
+    exit: whole sample 27.1/25.1. The head''s warm-up launch in the clock over its measured median: whole sample 0.99. CPU
+    seconds in the clock per pinned CPU and second, the median base/head: whole sample 0.70/0.17 by process tree, -/- by cgroup.'
+  points:
+  - label: whole sample
+    baseline: 3271.5
+    value: 28417.2
+
