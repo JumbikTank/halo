@@ -15,8 +15,6 @@ update this file in the same commit as the manifest, and state no number here th
 
 ## What changed and why
 
-## What changed and why
-
 Offline GRPO batches are padded twice: prompts on the left, completions on the right. On the full-logits path every linear layer, MLP and the vocabulary projection ran over that padding. `OfflineGRPOTrainer` now flattens each training batch into one row of real tokens with Halo's own `build_packed_rows`. Positions restart for each row, and the FlashAttention varlen boundaries are passed explicitly. The vocabulary projection runs only at scored positions, and log-probs return to the stock batch-by-completion layout, so the loss code is unchanged. Under RoPE attention depends only on token distance, so restarting positions at 0 changes only rounding. A gate, `padded_rows_refusal`, keeps the stock path, and logs why, wherever packing could change the step: non-flash backends, families whose attention reads row positions or whose isolation Halo has not measured, models with routed experts (bf16 routing can flip with the flattened row's GEMM shapes), and tensor, context or pipeline splits.
 
 Two smaller changes cut the rest of the step's work without changing what it computes:
