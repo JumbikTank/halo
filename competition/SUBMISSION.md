@@ -23,7 +23,7 @@ At sequence cap 4,096 and batch 4 on one 8×B300 Modal node, median throughput r
 
 The bf16 loss trajectory is not bit-identical to the base. A one-B300 check on the pinned checkpoint (`gemma-reward-b300-parity.json`) traces this to bf16 noise amplified by MoE routing; `notes` gives its figures:
 
-- Swapping only the stock path's attention kernel for plain SDPA moves the bf16 step-1 loss and gradient as much as flattening does, and flips as many expert routes.
+- Swapping only the stock path's attention kernel for plain SDPA also moves the bf16 step-1 loss (0.51 and 2.50, against 1.48 and 1.94 for flattening) and flips as many expert routes (25% and 20% of real tokens, against 23% and 19%).
 - In fp32, padded and flattened scores and gradients agree.
 - Changing one pair leaves every other pair's flattened score bit-identical.
 
