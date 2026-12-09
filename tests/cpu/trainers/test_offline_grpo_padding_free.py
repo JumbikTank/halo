@@ -195,24 +195,23 @@ def _config(name: str):
     return tiny_family_model({**TINY_DENSE_FAMILIES, **TINY_MOE_FAMILIES}[name]).config
 
 
-# name: (model, attention, parallel modes, moe_balancing, a phrase of the refusal or None where it flattens)
+# name: (model, attention, parallel modes, a phrase of the refusal or None where it flattens)
 GATES = {
-    "dense": ("qwen3", FLASH, {}, "auto", None),
-    "composite": ("muse_glimmer", FLASH, {}, "auto", None),
-    "moe_unbalanced": ("qwen3_moe", FLASH, {}, "none", None),
-    "sdpa": ("qwen3", "sdpa", {}, "auto", "varlen"),
-    "row_positions": ("mistral4", FLASH, {}, "none", "row index"),
-    "segment_markers": ("qwen3_5", FLASH, {}, "auto", "sequence mixers"),
-    "moe_balanced": ("qwen3_moe", FLASH, {}, "auto", "moe_balancing"),
-    "context_parallel": ("qwen3", FLASH, {"is_cp_mode": True}, "auto", "parallel"),
+    "dense": ("qwen3", FLASH, {}, None),
+    "composite": ("muse_glimmer", FLASH, {}, None),
+    "moe": ("qwen3_moe", FLASH, {}, "routed experts"),
+    "sdpa": ("qwen3", "sdpa", {}, "varlen"),
+    "row_positions": ("mistral4", FLASH, {}, "row index"),
+    "segment_markers": ("qwen3_5", FLASH, {}, "sequence mixers"),
+    "context_parallel": ("qwen3", FLASH, {"is_cp_mode": True}, "parallel"),
 }
 
 
-@pytest.mark.parametrize(("name", "attention", "modes", "balancing", "refusal"), list(GATES.values()), ids=list(GATES))
-def test_the_gate_flattens_only_where_the_forward_stays_the_same(name, attention, modes, balancing, refusal):
+@pytest.mark.parametrize(("name", "attention", "modes", "refusal"), list(GATES.values()), ids=list(GATES))
+def test_the_gate_flattens_only_where_the_forward_stays_the_same(name, attention, modes, refusal):
     config = _config(name)
     set_attn_implementation(config, attention)
-    reason = padded_rows_refusal(config, _parallelism(**modes), balancing)
+    reason = padded_rows_refusal(config, _parallelism(**modes))
     if refusal is None:
         assert reason is None
     else:

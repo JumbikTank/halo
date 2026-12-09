@@ -85,7 +85,7 @@ def forwards_rows_alone(args, parallelism_config, config) -> bool:
     return False
 
 
-def padded_rows_refusal(config, parallelism_config, moe_balancing: str) -> str | None:
+def padded_rows_refusal(config, parallelism_config) -> str | None:
     """Why the full-logits loss forward keeps a micro-batch's padded rows; ``None`` when it scores their real tokens as
     one row instead, each row a document restarting at position 0 and kept apart by the flash varlen set: the kernel
     the padded batch's flash forward reaches after unpadding, over the same documents."""
@@ -105,8 +105,8 @@ def padded_rows_refusal(config, parallelism_config, moe_balancing: str) -> str |
         or find_unmarked_sequence_mixer(config) is not None
     ):
         return "its sequence mixers are not known to keep documents apart on the varlen set alone"
-    if has_routed_experts(config) and moe_balancing != "none":
-        return f"moe_balancing={moe_balancing!r} counts padding tokens"
+    if has_routed_experts(config):
+        return "routed experts are unmeasured on a flattened row: bf16 routing may flip with the GEMM shapes"
     return None
 
 

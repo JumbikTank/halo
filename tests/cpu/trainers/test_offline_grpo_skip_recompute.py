@@ -20,6 +20,7 @@ from halo.trainers.grpo.objective.offline_loss import offline_loss, offline_toke
 from halo.trainers.grpo.offline import recompute_skip
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 from tests.common.gloo import run_gloo_ranks
+from tests.common.packed_flash_varlen import set_attn_implementation
 from tests.common.tiny_models import TINY_DENSE_FAMILIES, TINY_MOE_FAMILIES, tiny_family_model
 
 GIB = 2**30
@@ -163,11 +164,22 @@ def test_the_switch_keeps_routed_experts_recomputing_and_refuses_the_checkpointi
     monkeypatch.setenv("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE", "1")
     dense = tiny_family_model(TINY_DENSE_FAMILIES["qwen3"])
     moe = tiny_family_model(TINY_MOE_FAMILIES["qwen3_moe"])
+    for model in (dense, moe):
+        set_attn_implementation(model.config, "flash_attention_2")
     assert OfflineGRPOTrainer._resolve_recompute_skip(_resolver(dense, []))
     assert not OfflineGRPOTrainer._resolve_recompute_skip(_resolver(moe, []))
     plan = object.__new__(GradientCheckpointingPlanCallback)
     with pytest.raises(ValueError, match="gradient_checkpointing_plan: off"):
         OfflineGRPOTrainer._resolve_recompute_skip(_resolver(dense, [plan]))
+
+
+@pytest.mark.parametrize("attention", ["eager", "sdpa"])
+def test_the_switch_keeps_non_flash_attention_recomputing(monkeypatch, attention):
+    """The bound is a flash measurement: eager and SDPA attention may keep ``[S, S]`` scores outside it."""
+    monkeypatch.setenv("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE", "1")
+    dense = tiny_family_model(TINY_DENSE_FAMILIES["qwen3"])
+    set_attn_implementation(dense.config, attention)
+    assert not OfflineGRPOTrainer._resolve_recompute_skip(_resolver(dense, []))
 
 
 def _agreement_worker(rank: int, out_dir: str, fitting_ranks: list[int]):
