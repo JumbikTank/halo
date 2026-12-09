@@ -157,6 +157,7 @@ builds_on:          # anyone else's published work you reused. You only get cred
   - "https://pypi.org/project/gigatoken/0.9.0/"
   - "https://github.com/huggingface/trl"
   - "https://github.com/josepha-mayo/halo/tree/34453943efa569e93cf8ce6976416f4ea20654c4"
+  - "https://github.com/mevlanayalcin/halo/tree/8d9febc00e0fc1798d6b15c61e45b313fecd8e46"
 writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/nemotron-bulk-bake.md"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
