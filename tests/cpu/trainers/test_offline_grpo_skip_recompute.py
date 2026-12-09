@@ -294,6 +294,8 @@ def test_the_switch_keeps_routed_experts_recomputing_and_refuses_the_checkpointi
     dense = tiny_family_model(TINY_DENSE_FAMILIES["qwen3"])
     composite = tiny_family_model(TINY_DENSE_FAMILIES["muse_glimmer"])
     moe = tiny_family_model(TINY_MOE_FAMILIES["qwen3_moe"])
+    for model in (dense, composite, moe):
+        set_attn_implementation(model.config, FLASH)
     assert OfflineGRPOTrainer._resolve_recompute_skip(_resolver(dense, [])) is not None
     assert OfflineGRPOTrainer._resolve_recompute_skip(_resolver(composite, [])) is not None
     assert OfflineGRPOTrainer._resolve_recompute_skip(_resolver(moe, [])) is None
@@ -321,6 +323,15 @@ def test_an_fsdp2_rank_charges_its_own_gradient_shard_and_the_whole_gathered_wei
     whole = ranks[0]["whole"]
     assert [r["gathered"] for r in ranks] == [whole, whole]
     assert sum(r["gradients"] - r["gathered"] for r in ranks) == whole
+
+
+@pytest.mark.parametrize("attention", ["eager", "sdpa"])
+def test_the_switch_keeps_non_flash_attention_recomputing(monkeypatch, attention):
+    """The bound counts flash attention's activations: eager and SDPA attention may keep ``[S, S]`` scores outside it."""
+    monkeypatch.setenv("HALO_OFFLINE_GRPO_SKIP_RECOMPUTE", "1")
+    dense = tiny_family_model(TINY_DENSE_FAMILIES["qwen3"])
+    set_attn_implementation(dense.config, attention)
+    assert OfflineGRPOTrainer._resolve_recompute_skip(_resolver(dense, [])) is None
 
 
 def _agreement_worker(rank: int, out_dir: str, fitting_ranks: list[int]):
