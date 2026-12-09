@@ -109,25 +109,16 @@ def packed_rows_refusal(config, parallelism_config, *, rows_alone: bool, moe_bal
     return _model_refusal(config, rows_alone=rows_alone, moe_balancing=moe_balancing)
 
 
-def packed_attn_for_chunked_rows(
-    requested: str | None, pinned: str | None, checkpoint_config, parallelism_config, *, moe_balancing: str
-) -> str | None:
-    """``None``, the loader's flash pick (FA3 on Hopper), in place of ``requested`` where that is the padded-batch
-    default SDPA (taken off Blackwell), the run pins no attention, and :func:`packed_rows_refusal` admits
-    ``checkpoint_config`` but for its attention, with the padded forward a non-FA4 kernel takes: SDPA reads no varlen
-    boundaries, so it would keep every micro-batch padded. Otherwise ``requested``. Attention sinks need FA4, so a
-    sink-carrying model keeps ``requested``; at batch 1 the rows go alone anyway, so assuming a padded forward only
-    refuses more."""
-    if requested != "sdpa" or pinned is not None or uses_gpt_oss_sinks(checkpoint_config):
-        return requested
-    if _split_refusal(parallelism_config) is not None:
-        return requested
-    rows_alone = attention_reads_row_positions(
-        checkpoint_config
-    )  # off FA4, rows go alone only for this, or at batch 1
-    if _model_refusal(checkpoint_config, rows_alone=rows_alone, moe_balancing=moe_balancing) is not None:
-        return requested
-    return None
+def packed_rows_refusal_before_load(config, parallelism_config, *, moe_balancing: str) -> str | None:
+    """:func:`packed_rows_refusal` on a checkpoint config before its model loads on a flash kernel other than FA4: every
+    condition but the kernel, attention sinks refused (only FA4's varlen kernel reads them), and the rows forwarded
+    alone above one row only where the attention reads a row's index
+    (:func:`~halo.trainers.grpo.logprob_scoring.rows_forward_densely`)."""
+    if (refused := _split_refusal(parallelism_config)) is not None:
+        return refused
+    if uses_gpt_oss_sinks(config):
+        return "its attention sinks reach no varlen kernel but FA4's"
+    return _model_refusal(config, rows_alone=attention_reads_row_positions(config), moe_balancing=moe_balancing)
 
 
 def _split_refusal(parallelism_config) -> str | None:
