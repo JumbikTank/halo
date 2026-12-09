@@ -19,7 +19,7 @@ from transformers.models.mistral4.modeling_mistral4 import get_llama_4_attn_scal
 from halo.data.collators.offline_grpo import OfflineGRPODataCollatorWithPadding
 from halo.trainers.grpo.logprob_scoring import rows_forward_densely
 from halo.trainers.grpo.objective.offline_loss import offline_loss, offline_token_objective
-from halo.trainers.grpo.offline.offline_rules import packed_rows_refusal
+from halo.trainers.grpo.offline.offline_rules import packed_attn_for_chunked_rows, packed_rows_refusal
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 from tests.common.length_deal import single_process_accelerator
 from tests.common.offline_grpo import MISTRAL4_SCALE_STEP, MISTRAL4_STEPPED_ROPE, ROW_POSITION_FAMILIES
@@ -229,6 +229,36 @@ def test_the_gate_packs_only_where_training_stays_the_same(name, attention, mode
         assert reason is None
     else:
         assert reason is not None and refusal in reason
+
+
+# name: (model, requested, pinned, parallel modes, moe_balancing, the attention asked for at load)
+REQUESTS = {
+    "nemotron_h_on_hopper": ("nemotron_h", "sdpa", None, {}, "none", None),
+    "dense_on_hopper": ("qwen3", "sdpa", None, {}, "auto", None),
+    "row_positions_go_alone": ("mistral4", "sdpa", None, {}, "bias_update_transient", None),
+    "moe_balanced_stays": ("qwen3_moe", "sdpa", None, {}, "bias_update", "sdpa"),
+    "row_index_stays": ("deepseek_v4", "sdpa", None, {}, "none", "sdpa"),
+    "sinks_stay": ("gpt_oss", "sdpa", None, {}, "none", "sdpa"),
+    "context_parallel_stays": ("nemotron_h", "sdpa", None, {"is_cp_mode": True}, "none", "sdpa"),
+    "pinned_sdpa_stays": ("nemotron_h", "sdpa", "sdpa", {}, "none", "sdpa"),
+    "blackwell_default_kept": ("nemotron_h", None, None, {}, "none", None),
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "requested", "pinned", "modes", "balancing", "asked"), list(REQUESTS.values()), ids=list(REQUESTS)
+)
+def test_sdpa_gives_way_to_flash_only_where_the_rows_would_pack(name, requested, pinned, modes, balancing, asked):
+    """Off Blackwell the padded-batch default is SDPA, which reads no varlen set; a run the gate would pack but for that
+    asks for the loader's flash pick, and every run the gate keeps unpacked keeps SDPA."""
+    model = _model_for(name)
+    parallelism = _parallelism(**modes)
+    got = packed_attn_for_chunked_rows(requested, pinned, model.config, parallelism, moe_balancing=balancing)
+    assert got == asked
+    if asked is None and requested == "sdpa":
+        set_attn_implementation(model.config, FLASH)
+        rows_alone = rows_forward_densely(model, ROWS)
+        assert packed_rows_refusal(model.config, parallelism, rows_alone=rows_alone, moe_balancing=balancing) is None
 
 
 if __name__ == "__main__":

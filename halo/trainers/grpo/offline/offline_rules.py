@@ -97,16 +97,49 @@ def packed_rows_refusal(config, parallelism_config, *, rows_alone: bool, moe_bal
     ``position_ids``; a family whose attention reads the row index itself is not. ``rows_alone`` is whether the run
     would otherwise forward each row alone (:func:`~halo.trainers.grpo.logprob_scoring.rows_forward_densely`); where it
     takes one padded forward instead, a MoE balancing histogram counts its pad tokens, which a packed row drops."""
-    pc = parallelism_config
-    if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
-        return "tensor, context or pipeline parallelism splits the rows"
-    if pc.lowp.enabled:
-        return "low-precision kernels are unchecked on a packed row"
+    if (refused := _split_refusal(parallelism_config)) is not None:
+        return refused
     attn_impl = effective_attn_implementation(config)
     if not is_flash_attn_implementation(attn_impl):
         return f"attn_implementation={attn_impl!r} reads no varlen document boundaries"
     if attn_impl == "flash_attention_4" and (unvalidated := fa4_varlen_refusal(config)) is not None:
         return f"FA4's varlen kernels are not validated with {unvalidated}"
+    if uses_gpt_oss_sinks(config) and attn_impl != "flash_attention_4":
+        return f"its attention sinks reach no varlen kernel under {attn_impl!r}"
+    return _model_refusal(config, rows_alone=rows_alone, moe_balancing=moe_balancing)
+
+
+def packed_attn_for_chunked_rows(
+    requested: str | None, pinned: str | None, checkpoint_config, parallelism_config, *, moe_balancing: str
+) -> str | None:
+    """``None``, the loader's flash pick (FA3 on Hopper), in place of ``requested`` where that is the padded-batch
+    default SDPA (taken off Blackwell), the run pins no attention, and :func:`packed_rows_refusal` admits
+    ``checkpoint_config`` but for its attention, with the padded forward a non-FA4 kernel takes: SDPA reads no varlen
+    boundaries, so it would keep every micro-batch padded. Otherwise ``requested``. Attention sinks need FA4, so a
+    sink-carrying model keeps ``requested``; at batch 1 the rows go alone anyway, so assuming a padded forward only
+    refuses more."""
+    if requested != "sdpa" or pinned is not None or uses_gpt_oss_sinks(checkpoint_config):
+        return requested
+    if _split_refusal(parallelism_config) is not None:
+        return requested
+    rows_alone = attention_reads_row_positions(
+        checkpoint_config
+    )  # off FA4, rows go alone only for this, or at batch 1
+    if _model_refusal(checkpoint_config, rows_alone=rows_alone, moe_balancing=moe_balancing) is not None:
+        return requested
+    return None
+
+
+def _split_refusal(parallelism_config) -> str | None:
+    pc = parallelism_config
+    if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
+        return "tensor, context or pipeline parallelism splits the rows"
+    if pc.lowp.enabled:
+        return "low-precision kernels are unchecked on a packed row"
+    return None
+
+
+def _model_refusal(config, *, rows_alone: bool, moe_balancing: str) -> str | None:
     spec = find_moe_family_spec_for_config(config)
     if spec is not None and spec.attention_reads_row_positions:
         return "its attention reads a token's row index"
@@ -116,8 +149,6 @@ def packed_rows_refusal(config, parallelism_config, *, rows_alone: bool, moe_bal
         return "its sequence mixers are not known to keep packed documents apart"
     if has_gated_delta_net_layers(config) and not all(available() for _, available in GDN_SEGMENT_AWARE_BACKENDS):
         return "its GatedDeltaNet layers lack the segment-aware kernels"
-    if uses_gpt_oss_sinks(config) and attn_impl != "flash_attention_4":
-        return f"its attention sinks reach no varlen kernel under {attn_impl!r}"
     if not rows_alone and has_routed_experts(config) and moe_balancing != "none":
         return f"moe_balancing={moe_balancing!r} counts the pad tokens of the padded forward this run takes"
     return None
