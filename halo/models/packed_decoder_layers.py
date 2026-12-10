@@ -51,10 +51,11 @@ _WEIGHTS = (
 # liger-kernel 0.8.4 runs a grad-carrying rotary of at least this many q head-rows (tokens x heads) through its CuTe DSL
 # kernel instead of the Triton one whose math this layer fuses (``_ROPE_AUTO_MIN_Q_ROWS``).
 LIGER_CUTE_ROPE_MIN_Q_ROWS = 131072
-# The warm-up's rows: two documents of distinct lengths, so its graphs keep the token count, the longest document and
-# the document count symbolic; the second fills the longest row :meth:`PackedLayers.serves` admits, as inductor bounds
-# a graph's token count (a short row's graph served up to 1,279 tokens on Qwen3-4B).
-_WARM_SHORT_DOCUMENTS = (11, 6)
+# The warm-up's rows, by token count, then the longest row :meth:`PackedLayers.serves` admits: inductor's fusion
+# decisions bound each graph's token count to a range around the count it compiled at (on Qwen3-4B, H200: 2-1,279
+# and 2,048-5,119), so one row per range leaves no step to compile. Each row is two documents, the last of
+# ``_WARM_LAST_DOCUMENT`` tokens, so the graphs keep the longest document and the document count symbolic too.
+_WARM_ROW_TOKENS = (17, 1600)
 _WARM_LAST_DOCUMENT = 9
 
 PackedLayer = Callable[..., torch.Tensor]
@@ -150,7 +151,7 @@ def _packed_forward(
 
 class PackedLayers:
     """``model``'s packed layer compiled with every size symbolic (the weights', parameters, stay static) and warmed
-    forward and backward on a short and a longest two-document row at construction, so no training step compiles; a layer that does not
+    forward and backward on rows spanning every length it serves at construction, so no training step compiles; a layer that does not
     compile raises there. :meth:`scope` runs every decoder layer through it."""
 
     def __init__(self, model: nn.Module):
@@ -163,8 +164,8 @@ class PackedLayers:
         )
         # Parameters are updated in place, so each layer's weights are read once.
         self._forwards = [functools.partial(_packed_forward, layer, _layer_weights(module)) for module in self._layers]
-        longest = (self._max_tokens - _WARM_LAST_DOCUMENT, _WARM_LAST_DOCUMENT)
-        for documents in (_WARM_SHORT_DOCUMENTS, longest):
+        for tokens in (*_WARM_ROW_TOKENS, self._max_tokens):
+            documents = (tokens - _WARM_LAST_DOCUMENT, _WARM_LAST_DOCUMENT)
             self._warm(layer, backbone.rotary_emb, _layer_weights(self._layers[0]), documents)
 
     @staticmethod
