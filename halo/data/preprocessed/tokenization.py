@@ -25,7 +25,7 @@ from halo.data.pipeline.coordinated_map import coordinated_filter, coordinated_m
 from halo.data.pipeline.rejected_rows import is_valid_example, report_rejected_rows
 from halo.data.pipeline.text_rows import build_chat_row_processor, build_text_row_processor, text_render_kwargs
 from halo.data.pipeline.vlm_rows import build_vlm_history
-from halo.data.preprocessed.bulk_text_bake import bulk_text_path, bulk_tokenize
+from halo.data.preprocessed.bulk_text_bake import bulk_text_path, bulk_tokenize, loaded_tokenizer
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.sources.loading import reload_in_memory_parquet
 from halo.data.turn_markers import resolve_eos_token_ids, tokenize_response_template
@@ -226,11 +226,11 @@ def tokenize_dataset(
 ) -> Dataset:
     """Input_ids and attention_mask, plus labels under ``train_on_completions_only``; resolves unset terminators. In
     bulk where :func:`bulk_text_path` takes the split and its encoder passes the check, else row by row
-    (:func:`tokenize_rows`)."""
+    (:func:`tokenize_rows`). ``tokenizer`` may be a ``bulk_text_bake.LoadingTokenizer`` still loading."""
     encoder = bulk_text_path(dataset, tokenizer, config, split_name)
     if encoder is not None and (bulk := bulk_tokenize(dataset, tokenizer, encoder, config, split_name)) is not None:
         return bulk
-    return tokenize_rows(dataset, tokenizer, config, split_name, eos_token_ids=eos_token_ids)
+    return tokenize_rows(dataset, loaded_tokenizer(tokenizer), config, split_name, eos_token_ids=eos_token_ids)
 
 
 def tokenize_rows(
