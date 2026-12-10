@@ -442,9 +442,7 @@ class OfflineGRPOTrainer(
         input_ids, attention_mask, logits_to_keep = self._joined_rows(inputs)
         completion_mask = inputs["completion_attention_mask"]
         advantages = inputs["advantage"]  # [B], pre-computed at tokenization (no gather needed)
-        # The padded width bounds the padding-free forward's tokens too, read with no host sync.
-        with self._policy_forward_scope(model, input_ids.numel()):
-            logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
+        logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
 
         ref_logps = None
         if self.beta != 0.0:
@@ -518,24 +516,30 @@ class OfflineGRPOTrainer(
         return input_ids, attention_mask, completion_ids.size(1)
 
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
+        """Each forward runs in :meth:`_policy_forward_scope`, entered once per call on every path, so every rank joins
+        its agreement alike: over the real tokens where the rows flatten, whose spans are on the host already, else
+        over the padded batch."""
         if self._scores_full_logits:
             if self._padded_rows_reason is None and model.training:
                 # A batch with no padding takes it too: its handed-over varlen set spares the per-layer host sync
                 # transformers' flash path spends checking a lone row's positions for packed documents.
                 spans, widths = dense_row_spans(attention_mask, logits_to_keep)
                 if any(widths):
-                    return padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep)
+                    with self._policy_forward_scope(model, sum(hi - lo for lo, hi in spans)):
+                        return padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep)
             # +1 because the last logit (next-token pred) is excluded below.
-            logits = model(
-                input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1
-            ).logits
+            with self._policy_forward_scope(model, input_ids.numel()):
+                logits = model(
+                    input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1
+                ).logits
             logits = logits[:, :-1, :]  # (B, L-1, V)
 
             input_ids = input_ids[:, -logits_to_keep:]
             logits = logits[:, -logits_to_keep:]
             selected_logps = selective_log_softmax(logits, input_ids)
         else:
-            selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)
+            with self._policy_forward_scope(model, input_ids.numel()):
+                selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)
         return selected_logps
 
     @property

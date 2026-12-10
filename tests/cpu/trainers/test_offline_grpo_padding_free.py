@@ -9,6 +9,7 @@ flattened row would change it."""
 
 import itertools
 import types
+from contextlib import nullcontext
 from typing import cast
 
 import pytest
@@ -127,7 +128,11 @@ def _batch(lengths, changed_row: int | None = None) -> dict[str, torch.Tensor]:
 
 
 def _logps(model, batch, *, flattens: bool) -> torch.Tensor:
-    scorer = types.SimpleNamespace(_scores_full_logits=True, _padded_rows_reason=None if flattens else "padded")
+    scorer = types.SimpleNamespace(
+        _scores_full_logits=True,
+        _padded_rows_reason=None if flattens else "padded",
+        _policy_forward_scope=lambda model, tokens: nullcontext(),
+    )
     return OfflineGRPOTrainer._get_per_token_logps(
         cast(OfflineGRPOTrainer, scorer), model, *OfflineGRPOTrainer._joined_rows(batch)
     )
