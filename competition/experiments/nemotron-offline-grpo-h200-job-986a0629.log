@@ -1,0 +1,170 @@
+[halo-kit] 986a0629de52 over 4a6c0a604202; ports 32768	60999; CPUs 192
+GPU 0: NVIDIA H200 (UUID: GPU-0931f436-453b-929a-7433-5ded4b5a1af6)
+GPU 1: NVIDIA H200 (UUID: GPU-bd732e44-1362-1006-e7b6-bee750733a49)
+GPU 2: NVIDIA H200 (UUID: GPU-521c4779-f665-bd8d-57f8-85316f5c39fb)
+GPU 3: NVIDIA H200 (UUID: GPU-c4bd6563-6a29-26d5-75f1-804803e1127a)
+GPU 4: NVIDIA H200 (UUID: GPU-844a4c69-fa61-f5f3-c8af-332e57db9401)
+GPU 5: NVIDIA H200 (UUID: GPU-344b2fd8-69af-ef13-775f-e4e8ad0c0674)
+GPU 6: NVIDIA H200 (UUID: GPU-77e9d221-20c0-6e75-f62c-415169827f61)
+GPU 7: NVIDIA H200 (UUID: GPU-ec856775-bc4a-0670-810c-24638f932fd8)
+[halo-kit] model nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 a9904d24bcc1
+
+Downloading bytes:           |  0.00B            [A
+Reconstructing (incomplete total...): |          |  0.00B /  0.00B            [A
+Fetching 30 files:   0%|          | 0/30 [00:00<?, ?it/s][A
+Reconstructing (incomplete total...):   0%|          |  0.00B /  220kB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B /  360kB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B /  446kB            [A
+Reconstructing (incomplete total...):  19%|█▉        | 85.3kB /  448kB            [A
+Reconstructing (incomplete total...):  20%|█▉        | 88.0kB /  451kB            [A
+Reconstructing (incomplete total...):   0%|          | 90.4kB / 4.99GB            [A
+Reconstructing (incomplete total...):   0%|          | 90.4kB / 4.99GB            [A
+Reconstructing (incomplete total...):   0%|          | 92.1kB / 9.98GB            [A
+Reconstructing (incomplete total...):   0%|          | 92.1kB / 9.98GB            [A
+Reconstructing (incomplete total...):   0%|          |  102kB / 15.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  102kB / 15.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  105kB / 20.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  105kB / 20.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  108kB / 25.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  108kB / 25.0GB            [A
+Reconstructing (incomplete total...):   0%|          |  108kB / 29.9GB            [A
+Reconstructing (incomplete total...):   0%|          |  248kB / 34.9GB,   ???B/s  [A
+Reconstructing (incomplete total...):   0%|          |  468kB / 39.9GB,   ???B/s  [A
+Downloading bytes:           |  470kB,   ???B/s  [A
+Downloading bytes:           |  471MB,  413kB/s  [A
+Reconstructing (incomplete total...):   0%|          |  135MB / 39.9GB,   ???B/s  [A
+Downloading bytes: ▏         |  971MB,  262MB/s  [A
+Reconstructing (incomplete total...):   3%|▎         | 1.13GB / 39.9GB, 49.2MB/s  [A
+Downloading bytes: ▍         | 1.81GB,  367MB/s  [A
+Reconstructing (incomplete total...):   6%|▌         | 2.21GB / 39.9GB,  370MB/s  [A
+Downloading bytes: ▋         | 2.84GB,  540MB/s  [A
+Reconstructing (incomplete total...):   8%|▊         | 3.28GB / 39.9GB,  578MB/s  [A
+Downloading bytes: ▉         | 3.64GB,  712MB/s  [A
+Downloading bytes: █▏        | 4.78GB,  700MB/s  [A
+Reconstructing (incomplete total...):  12%|█▏        | 4.67GB / 39.9GB,  731MB/s  [A
+Downloading bytes: █▍        | 5.96GB,  838MB/s  [A
+Reconstructing (incomplete total...):  15%|█▌        | 6.15GB / 39.9GB,  794MB/s  [A
+Downloading bytes: █▋        | 6.93GB,  943MB/s  [A
+Reconstructing (incomplete total...):  18%|█▊        | 7.27GB / 39.9GB,  979MB/s  [A
+Downloading bytes: ██        | 8.37GB,  946MB/s  [A
+Reconstructing (incomplete total...):  22%|██▏       | 8.88GB / 39.9GB, 1.01GB/s  [A
+Downloading bytes: ██▍       | 9.55GB, 1.09GB/s  [A
+Reconstructing (incomplete total...):  26%|██▌       | 10.3GB / 39.9GB, 1.12GB/s  [A
+Downloading bytes: ██▋       | 10.7GB, 1.08GB/s  [A
+Reconstructing (incomplete total...):  31%|███       | 12.5GB / 39.9GB, 1.18GB/s  [A
+Downloading bytes: ███       | 12.2GB, 1.10GB/s  [A
+Reconstructing (incomplete total...):  35%|███▌      | 14.1GB / 39.9GB, 1.35GB/s  [A
+Downloading bytes: ███▌      | 14.1GB, 1.22GB/s  [A
+Reconstructing (incomplete total...):  42%|████▏     | 16.6GB / 39.9GB, 1.36GB/s  [A
+Downloading bytes: ███▉      | 15.8GB, 1.39GB/s  [A
+Reconstructing (incomplete total...):  47%|████▋     | 18.8GB / 39.9GB, 1.65GB/s  [A
+Downloading bytes: ████▎     | 17.3GB, 1.48GB/s  [A
+Downloading bytes: ████▎     | 17.3GB, 1.41GB/s  [A
+Fetching 30 files:  37%|███▋      | 11/30 [00:17<00:30,  1.59s/it][A
+Reconstructing (incomplete total...):  45%|████▌     | 20.4GB / 44.9GB, 1.74GB/s  [A
+Downloading bytes: ████▏     | 19.1GB, 1.41GB/s  [A
+Reconstructing (incomplete total...):  48%|████▊     | 21.4GB / 44.9GB, 1.74GB/s  [A
+Reconstructing (incomplete total...):  44%|████▍     | 22.0GB / 49.9GB, 1.66GB/s  [A
+Downloading bytes: ████▏     | 20.6GB, 1.52GB/s  [A
+Downloading bytes: ████▌     | 22.7GB, 1.51GB/s  [A
+Reconstructing (incomplete total...):  47%|████▋     | 23.6GB / 49.9GB, 1.66GB/s  [A
+Fetching 30 files:  43%|████▎     | 13/30 [00:20<00:26,  1.55s/it][A
+Reconstructing (incomplete total...):  46%|████▋     | 25.5GB / 54.9GB, 1.52GB/s  [A
+Reconstructing (incomplete total...):  45%|████▍     | 26.7GB / 59.9GB, 1.52GB/s  [A
+Downloading bytes: ████      | 24.4GB, 1.66GB/s  [A
+Reconstructing (incomplete total...):  45%|████▌     | 27.1GB / 59.9GB, 1.52GB/s  [A
+Fetching 30 files:  50%|█████     | 15/30 [00:21<00:19,  1.32s/it][A
+Reconstructing (incomplete total...):  44%|████▍     | 28.0GB / 63.2GB, 1.95GB/s  [A
+Downloading bytes: ████▏     | 26.4GB, 1.66GB/s  [A
+Reconstructing (incomplete total...):  46%|████▋     | 29.4GB / 63.2GB, 1.95GB/s  [A
+Downloading bytes: ████▌     | 28.8GB, 1.74GB/s  [A
+Downloading bytes: ████▌     | 28.9GB, 2.00GB/s  [A
+Reconstructing (incomplete total...):  50%|█████     | 31.7GB / 63.2GB, 1.99GB/s  [A
+Reconstructing (incomplete total...):  50%|█████     | 31.7GB / 63.2GB, 2.10GB/s  [A
+Downloading bytes: ████▉     | 31.4GB, 2.00GB/s  [A
+Reconstructing (incomplete total...):  55%|█████▌    | 34.8GB / 63.2GB, 2.10GB/s  [A
+Downloading bytes: █████▍    | 34.1GB, 2.14GB/s  [A
+Reconstructing (incomplete total...):  61%|██████    | 38.5GB / 63.2GB, 2.34GB/s  [A
+Reconstructing (incomplete total...):  58%|█████▊    | 38.5GB / 65.8GB, 2.67GB/s  [A
+Fetching 30 files:  57%|█████▋    | 17/30 [00:25<00:19,  1.49s/it][A
+Reconstructing (incomplete total...):  61%|██████    | 39.9GB / 65.8GB, 2.67GB/s  [A
+Reconstructing (incomplete total...):  61%|██████    | 39.9GB / 65.8GB, 2.67GB/s  [A
+Reconstructing (incomplete total...):  61%|██████    | 39.9GB / 65.8GB, 2.67GB/s  [A
+Reconstructing (incomplete total...):  61%|██████    | 39.9GB / 65.8GB, 2.67GB/s  [A
+Downloading bytes: █████▌    | 36.4GB, 2.28GB/s  [A
+Reconstructing (incomplete total...):  61%|██████    | 39.9GB / 65.8GB, 2.67GB/s  [A
+Reconstructing (incomplete total...):  61%|██████▏   | 40.3GB / 65.8GB, 2.67GB/s  [A
+Fetching 30 files:  77%|███████▋  | 23/30 [00:26<00:05,  1.23it/s][A
+Downloading bytes: █████▊    | 38.7GB, 2.18GB/s  [A
+Reconstructing (incomplete total...):  65%|██████▍   | 42.5GB / 65.8GB, 2.67GB/s  [A
+Downloading bytes: ██████▏   | 40.9GB, 2.19GB/s  [A
+Reconstructing (incomplete total...):  70%|██████▉   | 45.8GB / 65.8GB, 2.14GB/s  [A
+Downloading bytes: ██████▌   | 43.4GB, 2.20GB/s  [A
+Reconstructing (incomplete total...):  74%|███████▍  | 48.9GB / 65.8GB, 2.38GB/s  [A
+Downloading bytes: ███████   | 46.1GB, 2.24GB/s  [A
+Reconstructing (incomplete total...):  81%|████████  | 53.1GB / 65.8GB, 2.45GB/s  [A
+Downloading bytes: ███████▌  | 49.6GB, 2.35GB/s  [A
+Reconstructing (incomplete total...):  87%|████████▋ | 57.4GB / 65.8GB, 2.87GB/s  [A
+Fetching 30 files:  87%|████████▋ | 26/30 [00:31<00:04,  1.09s/it][A
+Downloading bytes: ███████▉  | 52.3GB, 2.66GB/s  [A
+Downloading bytes: ████████▍ | 55.5GB, 2.57GB/s  [A
+Reconstructing (incomplete total...):  93%|█████████▎| 61.0GB / 65.8GB, 3.16GB/s  [A
+Fetching 30 files:  97%|█████████▋| 29/30 [00:34<00:01,  1.03s/it][AFetching 30 files: 100%|██████████| 30/30 [00:34<00:00,  1.16s/it]
+
+Downloading bytes: ██████████| 56.8GB, 2.75GB/s  [A
+Download complete: ██████████| 56.8GB, 2.75GB/s  [A
+Reconstruction complete: 100%|██████████| 65.8GB / 65.8GB, 2.57GB/s               [ADownload complete: ██████████| 56.8GB, 2.75GB/s  
+Reconstruction complete: 100%|██████████| 65.8GB / 65.8GB, 2.57GB/s  
+[halo-kit] python scripts/benchmarks/reference/compare.py run nemotron-3.5-lightning-offline-grpo-ep8 --base 4a6c0a60420262c1da8de11b32277a0d1bc1581b --repeats 3 --root /tmp/halo-kit/root --out /tmp/halo-kit/result --timeout 1800
+[compare] scratch root /tmp/halo-kit/root (from --root)
+[compare] nemotron-3.5-lightning-offline-grpo-ep8: 6 measured launches and 2 discarded warm-up launches, each a model load and 100 steps. A launch an earlier run of the same base, head and kit finished is read back.
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+12/10/2026 05:36:23 - WARNING - bitsandbytes.backends.cpu.ops - Failed to load CPU gemm_4bit_forward from kernels-community: No module named 'kernels'. Please make sure you already `pip install kernels` and the kernels >= 0.11.1
+
+ultrachat.jsonl: reconstructing file:   0%|          |  0.00B /  182MB            [Aultrachat.jsonl: downloading bytes:           |  0.00B            ultrachat.jsonl: downloading bytes:           | 50.7kB            
+ultrachat.jsonl: reconstructing file: 100%|██████████|  182MB /  182MB            [Aultrachat.jsonl: downloading bytes: ██████████| 73.7MB, 6.83MB/s  ultrachat.jsonl: downloading bytes: ██████████| 73.7MB, 6.83MB/s  
+ultrachat.jsonl: reconstructing file: 100%|██████████|  182MB /  182MB, 17.3MB/s  
+[data] nemotron-3.5-lightning-offline-grpo-ep8 seq 6144: 8 data-parallel ranks, sha256 41fa6a12783ba30cac5276b7bb7eaa9315932d2f5ab6157a51f372f50841f5b5
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/warm-up-head
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/warm-up-base
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/base-1
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/head-1
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/head-2
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/base-2
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 base in /tmp/halo-kit/result/6144x8/base-3
+[compare] nemotron-3.5-lightning-offline-grpo-ep8 seq 6k, batch 8 head in /tmp/halo-kit/result/6144x8/head-3
+nemotron-3.5-lightning-offline-grpo-ep8: base 4a6c0a604202, head 986a0629de52
+point                   base samples/s/GPU  head samples/s/GPU  speedup  base GiB  head GiB  checks
+seq 6k, batch 8                       4.99                11.7    2.336      44.1      36.9  finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok
+gain (geometric mean over 1 of 1 points): 2.336 (+133.6%, 1 points outside noise)
+[compare] wrote /tmp/halo-kit/result/result.json
+[halo-kit] kit status 0
+nemotron-3.5-lightning-offline-grpo-ep8: base 4a6c0a604202, head 986a0629de52
+point                   base samples/s/GPU  head samples/s/GPU  speedup  base GiB  head GiB  checks
+seq 6k, batch 8                       4.99                11.7    2.336      44.1      36.9  finite_loss ok, batch_digests ok, step1_loss ok, loss_mean ok
+gain (geometric mean over 1 of 1 points): 2.336 (+133.6%, 1 points outside noise)
+
+result:
+  metric: samples per second per GPU, geometric mean over the reference row's points
+  unit: samples/s/GPU
+  repeats: 3
+  seed: 42
+  baseline: 4.99
+  value: 11.7
+  conditions: 'reference row nemotron-3.5-lightning-offline-grpo-ep8 (scripts/benchmarks/reference/rows.yaml), 100 steps,
+    one discarded warm-up launch per side per point, 3 interleaved repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b,
+    gain 2.3357 (+133.57%): the geometric mean of the speedups of the 1 points both sides fit, a point within noise counted
+    as 1.0 (none). Not measured: none. Checks passed on every repeat: finite_loss, batch_digests, step1_loss, loss_mean. Peak
+    allocated GiB, base/head: seq 6k, batch 8 44.1/36.9. Median seconds from launch to the end of step 1, base/head: seq 6k,
+    batch 8 64.3/64.0. Median seconds from launch to the start of the measured window, base/head: seq 6k, batch 8 71.1/67.0.
+    Step-1 gradient norm, the base''s median and range and the head''s median, printed and not judged: seq 6k, batch 8 0.5
+    (0.5 to 0.5)/0.5. The update record, printed and not judged: the fewest parameters an optimizer step ran over while they
+    held a gradient, base/head, and whether every repeat''s optimizer steps matched the first base repeat''s: seq 6k, batch
+    8 378/378, as the first base repeat.'
+  points:
+  - label: seq 6k, batch 8
+    baseline: 4.99
+    value: 11.7
+
+[halo-kit] saved to /outputs/runs/nemotron-3.5-lightning-offline-grpo-ep8-986a0629de52-run-h200x8-1796877481-48272d

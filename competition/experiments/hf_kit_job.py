@@ -16,6 +16,7 @@ then one of the head, at --point, on the same host).
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -42,6 +43,7 @@ GPUS = {"h200": 1, "h200x2": 2, "h200x4": 4, "h200x8": 8}
 
 JOB_SH = r"""#!/bin/bash
 set -uo pipefail
+START=$(date +%s)
 RUN={run}
 export W=/tmp/halo-kit
 mkdir -p "$W" && cd "$W"
@@ -68,9 +70,11 @@ trap save EXIT
   nvidia-smi -L
   export HF_HOME="$W/hf" HALO_DATA_ROOT="$W/root" PYTHONDONTWRITEBYTECODE=1 {exports}
   {download}
-  {pre}
+  {pre} || {{ echo "[halo-kit] pre step failed"; exit 1; }}
+  LEFT=$(( {kit_deadline_s} - ($(date +%s) - START) ))
+  [ "$LEFT" -gt 60 ] || {{ echo "[halo-kit] no time left for the kit"; exit 1; }}
   echo "[halo-kit] {kit_cmd}"
-  timeout {kit_timeout_s} {kit_cmd}
+  timeout "$LEFT" {kit_cmd}
   echo "[halo-kit] kit status $?"
   {report}
 }} 2>&1 | tee "$W/job.log"
@@ -153,6 +157,10 @@ def parse_args() -> argparse.Namespace:
         help="compare.py --timeout, seconds per launch",
     )
     p.add_argument(
+        "--pair-base",
+        help="for --mode pair: the commit the first launch runs (default --base); any commit between --base and the head",
+    )
+    p.add_argument(
         "--pre",
         default="true",
         help="a shell step after the model download and before the kit, in the checkout (e.g. a weight conversion)",
@@ -177,7 +185,7 @@ def main() -> None:
         env = {"NCCL_SOCKET_IFNAME": "lo", "EP_DISABLE_GIN": "1", **env}
     user = whoami()["name"]
     bucket = private_bucket(user)
-    run_id = f"{a.row}-{head[:12]}-{a.mode}-{a.flavor}-{int(time.time())}"
+    run_id = f"{a.row}-{head[:12]}-{a.mode}{'-' + a.point if a.point else ''}-{a.flavor}-{int(time.time())}-{os.urandom(3).hex()}"
     root, out = "$W/root", "$W/result"
     if a.mode == "run":
         kit = f"python {KIT} run {a.row} --base {base} --repeats {a.repeats} --root {root} --out {out}"
@@ -192,11 +200,14 @@ def main() -> None:
             f"python {KIT} measure {a.row} --point {a.point} --root {root} --out {out}"
         )
     else:  # pair: one launch of the base checkout, then one of the head, on the same host
+        pair_base = git(tree, "rev-parse", a.pair_base) if a.pair_base else base
+        git(tree, "merge-base", "--is-ancestor", base, pair_base)
+        git(tree, "merge-base", "--is-ancestor", pair_base, head)
         if not a.point:
             raise SystemExit("--mode pair needs --point")
         one = f"python {KIT} measure {a.row} --point {a.point} --root {root} --timeout {a.launch_timeout}"
         kit = (
-            f"bash -c 'git worktree add -q --detach $W/base {base} && (cd $W/base && {one} --out {out}/base)"
+            f"bash -c 'git worktree add -q --detach $W/base {pair_base} && (cd $W/base && {one} --out {out}/base)"
             f" && {one} --out {out}/head'"
         )
     if a.mode != "pair":
@@ -226,7 +237,7 @@ def main() -> None:
         download=download,
         pre=a.pre,
         kit_cmd=kit,
-        kit_timeout_s=max(60, (a.timeout_min - COPY_MARGIN_MIN) * 60),
+        kit_deadline_s=max(60, (a.timeout_min - COPY_MARGIN_MIN) * 60),
         report=report,
     )
     with tempfile.TemporaryDirectory() as tmp:
