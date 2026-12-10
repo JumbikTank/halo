@@ -56,7 +56,7 @@ run:
   command: "HALO_BULK_GIGATOKEN_BAKE=1 python scripts/benchmarks/reference/compare.py measure mistral-small-4-tokenization-cpu16"
   config: "scripts/benchmarks/reference/configs/preparation-fineweb-edu.yaml"
   gpus: 1
-  hardware: ""
+  hardware: "Modal CPU container, 18 vCPUs (16 pinned for the kit)"
   minutes: 3        # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
