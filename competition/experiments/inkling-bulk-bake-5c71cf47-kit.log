@@ -1,0 +1,77 @@
+[halo-kit] inkling2-small-tokenization-cpu16: 5c71cf4730bd over 4a6c0a604202, bundle 0.04 MB, no GPU
+✓ Initialized. View run at 
+ap-ikFNKnPXZWlByUd9hwzS3Q
+✓ Created objects.
+├── ✓ Uploaded 
+│   ~/hakatonm/wt/board/human-docs/writeups/modal-kit/halo_kit_on_moda
+│   l.py
+└── ✓ Created Function run_compare.
+[halo-kit] app ap-ikFNKnPXZWlByUd9hwzS3Q
+[halo-kit] 5c71cf4730bd over 4a6c0a604202; ports ['32768', '60999']; 34 CPUs; GPUs: ['none']
+[halo-kit] scripts/benchmarks/reference/compare.py run inkling2-small-tokenization-cpu16 --base 4a6c0a60420262c1da8de11b32277a0d1bc1581b --root /tmp/halo-kit/root --out /tmp/halo-kit/result --repeats 3 --timeout 1800
+[compare] scratch root /tmp/halo-kit/root (from --root)
+[compare] inkling2-small-tokenization-cpu16: 6 measured launches and 2 discarded warm-up launches, each a cold tokenization run over the whole sample on 16 pinned CPUs. A launch an earlier run of the same base, head and kit finished is read back.
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+{
+ "repo": "HuggingFaceFW/fineweb-edu",
+ "revision": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+ "file": "sample/10BT/000_00000.parquet",
+ "rows": 100000,
+ "columns": [
+  "id",
+  "text"
+ ],
+ "file_sha256": "6c28be092469c33d983d50786511908b4a77261e8dda3c677e8c2d04f1889bcf",
+ "text_sha256": "387c4828c71b4461d730216b73216f3bd748445a3dada02bd49e5a1d554933c5"
+}
+
+[1AFetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+[1AFetching 10 files:  10%|█         | 1/10 [00:00<00:01,  7.52it/s]
+[1AFetching 10 files:  80%|████████  | 8/10 [00:00<00:00, 34.22it/s]Fetching 10 files: 100%|██████████| 10/10 [00:01<00:00,  9.44it/s]
+[compare] inkling2-small-tokenization-cpu16 whole sample head in /tmp/halo-kit/result/sample/warm-up-head
+[compare] inkling2-small-tokenization-cpu16 whole sample base in /tmp/halo-kit/result/sample/warm-up-base
+[compare] inkling2-small-tokenization-cpu16 whole sample base in /tmp/halo-kit/result/sample/base-1
+[compare] inkling2-small-tokenization-cpu16 whole sample head in /tmp/halo-kit/result/sample/head-1
+[compare] inkling2-small-tokenization-cpu16 whole sample head in /tmp/halo-kit/result/sample/head-2
+[compare] inkling2-small-tokenization-cpu16 whole sample base in /tmp/halo-kit/result/sample/base-2
+[compare] inkling2-small-tokenization-cpu16 whole sample base in /tmp/halo-kit/result/sample/base-3
+[compare] inkling2-small-tokenization-cpu16 whole sample head in /tmp/halo-kit/result/sample/head-3
+inkling2-small-tokenization-cpu16: base 4a6c0a604202, head 5c71cf4730bd
+CPU only: 16 map workers on CPUs 0-15
+point                   base text-tokens/s  head text-tokens/s  speedup  checks
+whole sample                   3,370,204.8        63,757,933.9   18.918  inputs ok, batch_digests ok, cold_launches ok, whole_launch ok
+gain (geometric mean over 1 of 1 points): 18.918 (+1791.8%, 1 points outside noise)
+[compare] wrote /tmp/halo-kit/result/result.json
+Stopping app - local entrypoint completed.
+[modal-client] 2026-12-10T02:28:06+0100 Timed out waiting for final app logs.
+✓ App completed. View run at 
+ap-ikFNKnPXZWlByUd9hwzS3Q
+[halo-kit] compare.py status 0, 552.9 s in the container; saved as inkling2-small-tokenization-cpu16-5c71cf4730bd-1796866065 on volume halo-kit-results
+
+inkling2-small-tokenization-cpu16: base 4a6c0a604202, head 5c71cf4730bd
+CPU only: 16 map workers on CPUs 0-15
+point                   base text-tokens/s  head text-tokens/s  speedup  checks
+whole sample                   3,370,204.8        63,757,933.9   18.918  inputs ok, batch_digests ok, cold_launches ok, whole_launch ok
+gain (geometric mean over 1 of 1 points): 18.918 (+1791.8%, 1 points outside noise)
+
+result:
+  metric: text-tokens per second over the whole pinned text sample, on 16 pinned CPUs
+  unit: text-tokens/s
+  repeats: 3
+  baseline: 3370204.8
+  value: 63757933.9
+  conditions: 'reference row inkling2-small-tokenization-cpu16 (scripts/benchmarks/reference/rows.yaml), CPU only, 16 map
+    workers on CPUs 0-15, a cold run of the whole sample per launch, one discarded warm-up launch per side, 3 interleaved
+    repeats per side, base 4a6c0a60420262c1da8de11b32277a0d1bc1581b, gain 18.9181 (+1791.81%): the geometric mean of the speedups
+    of the 1 points both sides fit, a point within noise counted as 1.0 (none). Not measured: none. Checks passed on every
+    repeat: inputs, batch_digests, cold_launches, whole_launch. Seconds from launch to exit, the median base/head and the
+    head''s warm-up launch: whole sample 61.6/31.9, 35.0. Seconds the head''s median saves in the clock and from launch to
+    exit: whole sample 31.0/29.7. The head''s warm-up launch in the clock over its measured median: whole sample 0.96. CPU
+    seconds in the clock per pinned CPU and second, the median base/head: whole sample 0.70/0.33 by process tree, -/- by cgroup.'
+  points:
+  - label: whole sample
+    baseline: 3370204.8
+    value: 63757933.9
+
