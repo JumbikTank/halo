@@ -51,9 +51,11 @@ _WEIGHTS = (
 # liger-kernel 0.8.4 runs a grad-carrying rotary of at least this many q head-rows (tokens x heads) through its CuTe DSL
 # kernel instead of the Triton one whose math this layer fuses (``_ROPE_AUTO_MIN_Q_ROWS``).
 LIGER_CUTE_ROPE_MIN_Q_ROWS = 131072
-# Two documents of distinct lengths matching no model dimension, so the warm-up's graph keeps the token count, the
-# longest document and the document count symbolic and serves every later row.
-_WARM_DOCUMENTS = (11, 6)
+# The warm-up's rows: two documents of distinct lengths, so its graphs keep the token count, the longest document and
+# the document count symbolic; the second fills the longest row :meth:`PackedLayers.serves` admits, as inductor bounds
+# a graph's token count (a short row's graph served up to 1,279 tokens on Qwen3-4B).
+_WARM_SHORT_DOCUMENTS = (11, 6)
+_WARM_LAST_DOCUMENT = 9
 
 PackedLayer = Callable[..., torch.Tensor]
 Attention = Callable[[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, int, float], torch.Tensor]
@@ -148,36 +150,41 @@ def _packed_forward(
 
 class PackedLayers:
     """``model``'s packed layer compiled with every size symbolic (the weights', parameters, stay static) and warmed
-    forward and backward on a two-document row at construction, so no training step compiles; a layer that does not
+    forward and backward on a short and a longest two-document row at construction, so no training step compiles; a layer that does not
     compile raises there. :meth:`scope` runs every decoder layer through it."""
 
     def __init__(self, model: nn.Module):
         backbone = backbone_with_layers(base_transformers_model(model))
         self._layers = list(decoder_layers(backbone))
-        self._heads = text_config(backbone.config).num_attention_heads
+        # The longest row whose rotary Liger runs through Triton.
+        self._max_tokens = (LIGER_CUTE_ROPE_MIN_Q_ROWS - 1) // text_config(backbone.config).num_attention_heads
         layer = torch.compile(
             build_packed_layer(text_config(backbone.config), self._layers[0].self_attn.scaling), dynamic=True
         )
         # Parameters are updated in place, so each layer's weights are read once.
         self._forwards = [functools.partial(_packed_forward, layer, _layer_weights(module)) for module in self._layers]
-        self._warm(layer, backbone.rotary_emb, _layer_weights(self._layers[0]))
+        longest = (self._max_tokens - _WARM_LAST_DOCUMENT, _WARM_LAST_DOCUMENT)
+        for documents in (_WARM_SHORT_DOCUMENTS, longest):
+            self._warm(layer, backbone.rotary_emb, _layer_weights(self._layers[0]), documents)
 
     @staticmethod
-    def _warm(layer: PackedLayer, rotary_emb: nn.Module, weights: tuple[torch.Tensor, ...]) -> None:
+    def _warm(
+        layer: PackedLayer, rotary_emb: nn.Module, weights: tuple[torch.Tensor, ...], documents: tuple[int, ...]
+    ) -> None:
         device, dtype = weights[0].device, weights[0].dtype
-        lengths = torch.tensor(_WARM_DOCUMENTS)
+        lengths = torch.tensor(documents)
         cu_seq_lens = torch.cat([lengths.new_zeros(1), lengths.cumsum(0)]).to(device, torch.int32)
         hidden = torch.randn(1, int(lengths.sum()), weights[0].numel(), device=device, dtype=dtype, requires_grad=True)
         positions = torch.cat([torch.arange(int(length)) for length in lengths]).unsqueeze(0).to(device)
         with torch.inference_mode(False), torch.enable_grad():
             cos, sin = rotary_emb(hidden, positions)
-            out = layer(hidden, cos, sin, cu_seq_lens, max(_WARM_DOCUMENTS), *weights)
+            out = layer(hidden, cos, sin, cu_seq_lens, max(documents), *weights)
             torch.autograd.grad(out.sum(), hidden)
 
     def serves(self, tokens: int, documents: int) -> bool:
         """A training forward of one document under Liger's CuTe DSL rotary gate: the launch-bound case (batch 1).
         A micro-batch of several rows, or a longer one, keeps the eager layers and their kernels unchanged."""
-        return documents == 1 and tokens * self._heads < LIGER_CUTE_ROPE_MIN_Q_ROWS and torch.is_grad_enabled()
+        return documents == 1 and tokens <= self._max_tokens and torch.is_grad_enabled()
 
     @contextmanager
     def scope(self) -> Iterator[None]:
