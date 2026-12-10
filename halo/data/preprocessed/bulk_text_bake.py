@@ -187,7 +187,7 @@ class LoadingTokenizer:
         if self._encoder is None:
             assert gigatoken is not None  # made only for a bake bulk_text_config_refusal admits
             try:
-                with open(self._file, encoding="utf-8") as handle:
+                with open(self._file, "rb") as handle:  # bytes: no decode to str and back to UTF-8 for gigatoken
                     self._encoder = gigatoken.Tokenizer.from_json(handle.read())
             except (OSError, RuntimeError):  # gigatoken refuses a tokenizer with a RuntimeError
                 self._encoder = False

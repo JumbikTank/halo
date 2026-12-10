@@ -6,6 +6,8 @@ decoded by pyarrow's own reader, the windows in parallel. A layout it does not r
 from __future__ import annotations
 
 import struct
+import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 import pyarrow as pa
@@ -24,20 +26,21 @@ _DICTIONARY_ENCODINGS = (2, 8)
 _CODECS = {"UNCOMPRESSED": 0, "SNAPPY": 1, "GZIP": 2, "BROTLI": 4, "ZSTD": 6, "LZ4_RAW": 7}
 
 
-def read_table_parallel(path: str, threads: int) -> pa.Table:
+def read_table_parallel(path: str, threads: int, while_decoding: Callable[[], object] | None = None) -> pa.Table:
     """``pq.read_table(path)``'s rows, columns and schema, each large flat string column chunk decoded in windows on
-    ``threads`` threads."""
+    ``threads`` threads. ``while_decoding`` is called once every window's decode has entered pyarrow's reader, which
+    holds no GIL, so a call that holds it runs alongside: then the windows are one round on all threads but one."""
     if threads > 1:
         with pa.memory_map(path) as mapped:
             source = mapped.read_buffer()
         try:
-            return _read_windowed(source, threads)
+            return _read_windowed(source, threads, while_decoding)
         except (ValueError, IndexError, KeyError, pa.ArrowException):
             pass
     return pq.read_table(path)
 
 
-def _read_windowed(source: pa.Buffer, threads: int) -> pa.Table:
+def _read_windowed(source: pa.Buffer, threads: int, while_decoding: Callable[[], object] | None) -> pa.Table:
     parquet = pq.ParquetFile(pa.BufferReader(source))
     metadata, schema = parquet.metadata, parquet.schema_arrow
     if metadata.num_columns != len(schema.names) or any(
@@ -55,23 +58,30 @@ def _read_windowed(source: pa.Buffer, threads: int) -> pa.Table:
     if not windowed or not groups:
         raise ValueError("no large flat string column")
     view = memoryview(source).cast("B")
+    # Under a call holding the GIL, one round of windows (a window decoding after it would wait for it), one thread
+    # left to that call and one to the other columns.
+    count = max(1, threads - 2) if while_decoding else threads * _WINDOWS_PER_THREAD
     plans = {
         index: [
-            (group.column(index), window)
+            (rows, _window_file(source, group.column(index), parquet.schema.column(index), window))
             for group in groups
-            for window in _windows(view, group.column(index), threads)
+            for rows, window in ((window[3], window) for window in _windows(view, group.column(index), count))
         ]
         for index in windowed
     }
     rest = [name for index, name in enumerate(schema.names) if index not in plans]
-    with ThreadPoolExecutor(threads, thread_name_prefix="parquet-window") as pool:
-        others = pool.submit(parquet.read, columns=rest, use_threads=False)
+    entered = threading.Semaphore(0)
+    workers = threads - 1 if while_decoding else threads
+    with ThreadPoolExecutor(workers, thread_name_prefix="parquet-window") as pool:
+        others = pool.submit(_read_entered, entered, parquet, rest)
         decoded = {
-            index: [
-                pool.submit(_decode, source, chunk, parquet.schema.column(index), window) for chunk, window in plan
-            ]
+            index: [pool.submit(_read_window, entered, window, rows) for rows, window in plan]
             for index, plan in plans.items()
         }
+        if while_decoding is not None:
+            for _ in range(min(workers, 1 + sum(len(plan) for plan in plans.values()))):
+                entered.acquire()
+            while_decoding()
         arrays = {index: pa.chunked_array([job.result() for job in jobs]) for index, jobs in decoded.items()}
         rest_table = others.result()
     columns = [
@@ -80,15 +90,29 @@ def _read_windowed(source: pa.Buffer, threads: int) -> pa.Table:
     return pa.Table.from_arrays(columns, schema=schema)
 
 
-def _windows(view: memoryview, chunk: pq.ColumnChunkMetaData, threads: int) -> list[tuple[int, int, int, int, int]]:
+def _read_entered(entered: threading.Semaphore, parquet: pq.ParquetFile, columns: list[str]) -> pa.Table:
+    entered.release()
+    return parquet.read(columns=columns, use_threads=False)
+
+
+def _read_window(entered: threading.Semaphore, window: pq.ParquetFile, rows: int) -> pa.Array:
+    """One window's pages (:func:`_window_file`), read by pyarrow's reader once ``entered`` is released."""
+    entered.release()
+    column = window.read(use_threads=False).column(0)
+    if len(column) != rows or column.type != pa.string():
+        raise ValueError("a window decoded to the wrong shape")
+    return column.chunk(0) if column.num_chunks == 1 else column.combine_chunks()
+
+
+def _windows(view: memoryview, chunk: pq.ColumnChunkMetaData, count: int) -> list[tuple[int, int, int, int, int]]:
     """``chunk``'s pages cut into windows of whole pages, (first byte, first data page, end, rows, decoded bytes)
     each: the dictionary page and every dictionary-encoded page in the first window, a window cut before a page once it
-    holds its share of the chunk's bytes."""
+    holds its share (1 / ``count``) of the chunk's bytes."""
     if chunk.file_path or chunk.physical_type != "BYTE_ARRAY" or chunk.compression not in _CODECS:
         raise ValueError("an unsupported column chunk")
     start = chunk.dictionary_page_offset if chunk.has_dictionary_page else chunk.data_page_offset
     end = start + chunk.total_compressed_size
-    share = chunk.total_compressed_size // (threads * _WINDOWS_PER_THREAD) + 1
+    share = chunk.total_compressed_size // count + 1
     windows, first, data, rows, size, at = [], start, None, 0, 0, start
     while at < end:
         header, payload = _read_struct(view, at)
@@ -118,10 +142,10 @@ def _windows(view: memoryview, chunk: pq.ColumnChunkMetaData, threads: int) -> l
     return windows
 
 
-def _decode(
+def _window_file(
     source: pa.Buffer, chunk: pq.ColumnChunkMetaData, column: pq.ColumnSchema, window: tuple[int, int, int, int, int]
-) -> pa.Array:
-    """One window of ``chunk``'s pages, decoded by pyarrow's reader through a one-column footer of its own."""
+) -> pq.ParquetFile:
+    """One window of ``chunk``'s pages as a one-column parquet file of its own: a footer over ``source``'s bytes."""
     first, data, end, rows, size = window
     name = _binary(column.name.encode())
     meta = [
@@ -146,10 +170,7 @@ def _decode(
         (1, _I32, _int(1)), (2, _LIST, schema), (3, _I64, _int(rows)), (4, _LIST, _list(_STRUCT, [group]))
     )
     metadata = pq.read_metadata(pa.BufferReader(b"PAR1" + footer + struct.pack("<I", len(footer)) + b"PAR1"))
-    table = pq.ParquetFile(pa.BufferReader(source), metadata=metadata, pre_buffer=False).read(use_threads=False)
-    if table.num_rows != rows or table.column(0).type != pa.string():
-        raise ValueError("a window decoded to the wrong shape")
-    return table.column(0).combine_chunks()
+    return pq.ParquetFile(pa.BufferReader(source), metadata=metadata, pre_buffer=False)
 
 
 def _read_varint(view: memoryview, at: int) -> tuple[int, int]:

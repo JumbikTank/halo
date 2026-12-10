@@ -462,6 +462,24 @@ def test_a_file_check_that_never_reports_takes_the_transformers_load(
     assert rows.to_dict() == tokenize_dataset(dataset, AutoTokenizer.from_pretrained(directory), config).to_dict()
 
 
+def test_the_input_read_builds_a_loading_tokenizers_encoder(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """The in-memory input read builds the encoder of the LoadingTokenizer ``load_tokenizer`` returned while its
+    windows decode, and the bake takes that encoder."""
+    monkeypatch.setattr(parquet_pages, "_WINDOWED_CHUNK_BYTES", 1)
+    directory = _tokenizer_directory(_tokenizer(QWEN3_0_6B), tmp_path / "tokenizer")
+    path = tmp_path / "sample.parquet"
+    pq.write_table(pa.table({"text": _corpus(2000)}), path, data_page_size=8_000, write_batch_size=100)
+    config = PreprocessingConfig(model_name_or_path=str(directory), mode="text", max_length=64)
+    loading = prepare_dataset_tool.load_tokenizer(config)
+    dataset = load_input_dataset(PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out")))["train"]
+    assert loading._encoder
+    built = loading._encoder
+    rows = tokenize_dataset(dataset, loading, config)
+    assert loading.file_encoder() is built and loading._tokenizer is None
+    expected = tokenize_dataset(dataset, AutoTokenizer.from_pretrained(directory), config)
+    assert rows.to_dict() == expected.to_dict()
+
+
 def test_load_tokenizer_starts_loading_a_bulk_bakes_tokenizer(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     """For a bake the bulk path may take, ``load_tokenizer`` returns a :class:`LoadingTokenizer`, whose attributes
     are the tokenizer's (the reference kit reads ``backend_tokenizer``); without the variable, the tokenizer."""
@@ -535,10 +553,14 @@ _PAGE_LAYOUTS = {
 }
 
 
+@pytest.mark.parametrize("under_a_call", [False, True])
 @pytest.mark.parametrize("layout", list(_PAGE_LAYOUTS))
-def test_a_parquet_string_column_decodes_in_page_windows_as_read_table(layout: str, tmp_path, monkeypatch) -> None:
+def test_a_parquet_string_column_decodes_in_page_windows_as_read_table(
+    layout: str, under_a_call: bool, tmp_path, monkeypatch
+) -> None:
     """A string column decoded in windows of whole pages on threads gives ``pq.read_table``'s rows, schema and
-    metadata, nulls and the other columns included, for each page layout pyarrow writes."""
+    metadata, nulls and the other columns included, for each page layout pyarrow writes; also with a call run once
+    while the windows decode."""
     monkeypatch.setattr(parquet_pages, "_WINDOWED_CHUNK_BYTES", 1)
     texts = _corpus(3000, seed=1)
     if layout == "every page dictionary-encoded":
@@ -547,8 +569,10 @@ def test_a_parquet_string_column_decodes_in_page_windows_as_read_table(layout: s
     table = pa.table({"id": [str(index) for index in range(3000)], "text": texts, "n": list(range(3000))})
     layout_options = {"dictionary_pagesize_limit": 20_000, **_PAGE_LAYOUTS[layout]}
     pq.write_table(table, path, data_page_size=8_000, write_batch_size=100, **layout_options)
-    read = parquet_pages.read_table_parallel(str(path), 4)
+    calls: list[int] = []
+    read = parquet_pages.read_table_parallel(str(path), 4, (lambda: calls.append(1)) if under_a_call else None)
     assert read.equals(pq.read_table(path)) and read.schema.equals(pq.read_table(path).schema, check_metadata=True)
+    assert len(calls) == under_a_call
     assert (
         read.column("text").num_chunks > pq.ParquetFile(path).metadata.num_row_groups or "dictionary-encoded" in layout
     )

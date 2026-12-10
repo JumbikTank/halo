@@ -7,6 +7,7 @@ import logging
 import os
 import shutil
 import sys
+import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -45,6 +46,8 @@ from halo.model_loading.tokenizer_setup import adopt_tokenizer_chat_template, re
 
 logger = logging.getLogger(__name__)
 
+# The LoadingTokenizer load_tokenizer returned last, while it is alive: the input read builds its encoder.
+_loading_tokenizers: "weakref.WeakSet[LoadingTokenizer]" = weakref.WeakSet()
 # CPUs the bake's default worker count leaves to the tool's own process and the host.
 _BAKE_RESERVED_CPUS = 2
 
@@ -97,10 +100,14 @@ def apply_tokenizer_overrides(tokenizer, config: PreprocessingConfig) -> None:
 def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer | LoadingTokenizer:
     """The run's tokenizer. For a bake :func:`bulk_text_config_refusal` admits with a local tokenizer.json, a
     :class:`LoadingTokenizer`, its load (:func:`load_tokenizer_now`) and gigatoken's encoder of the file both started on
-    threads, so they overlap the input read; ``tokenize_dataset`` takes it."""
+    threads, so they overlap the input read; ``tokenize_dataset`` takes it. :func:`load_input_dataset` builds that
+    encoder while it decodes the input."""
     tokenizer_file = os.path.join(config.model_name_or_path, "tokenizer.json")
     if bulk_text_config_refusal(config) is None and os.path.isfile(tokenizer_file):
-        return LoadingTokenizer(lambda: load_tokenizer_now(config), tokenizer_file)
+        loading = LoadingTokenizer(lambda: load_tokenizer_now(config), tokenizer_file)
+        _loading_tokenizers.clear()  # the input read builds the latest one's encoder
+        _loading_tokenizers.add(loading)
+        return loading
     return load_tokenizer_now(config)
 
 
@@ -162,7 +169,9 @@ def load_input_dataset(args: PrepareDatasetArguments, read: Future[Dataset] | No
     if read is not None:
         dataset = DatasetDict({"train": read.result()})
     elif (path := in_memory_input(args)) is not None:
-        dataset = DatasetDict({"train": read_parquet_in_memory(path)})
+        # gigatoken's build of a LoadingTokenizer's encoder holds the GIL; the decode runs under it.
+        build = next((loading.file_encoder for loading in _loading_tokenizers), None)
+        dataset = DatasetDict({"train": read_parquet_in_memory(path, build)})
     else:
         dataset = load_dataset_from_source(args.input)
 
