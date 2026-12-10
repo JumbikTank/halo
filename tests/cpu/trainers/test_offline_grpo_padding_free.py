@@ -132,6 +132,7 @@ def _logps(model, batch, *, flattens: bool) -> torch.Tensor:
         _scores_full_logits=True,
         _padded_rows_reason=None if flattens else "padded",
         _policy_forward_scope=lambda model, tokens: nullcontext(),
+        _packed_layers=None,
     )
     return OfflineGRPOTrainer._get_per_token_logps(
         cast(OfflineGRPOTrainer, scorer), model, *OfflineGRPOTrainer._joined_rows(batch)

@@ -23,6 +23,7 @@ import torch
 import torch.nn.functional as F
 from peft import PeftConfig
 from torch import nn
+from torch.distributed.tensor import DTensor
 from torch.utils.data import Dataset, IterableDataset
 from transformers import (
     BaseImageProcessor,
@@ -387,6 +388,8 @@ class OfflineGRPOTrainer(
             return None
         model = self.accelerator.unwrap_model(self.model)
         reason = packed_layers_refusal(model)
+        if reason is None and any(isinstance(parameter, DTensor) for parameter in model.parameters()):
+            reason = "the parameters are sharded (TP or FSDP)"
         if reason is not None:
             if is_global_main_process():
                 logger.info("Offline GRPO: decoder layers run eagerly: %s", reason)

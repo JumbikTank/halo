@@ -63,6 +63,7 @@ def _trainer(skips: bool, padded_rows_reason: str | None = "padded") -> OfflineG
         _padded_rows_reason=padded_rows_reason,
         _skips_recompute=skips,
         _announced_recompute_skip=False,
+        _packed_layers=None,
     )
     scorer._policy_forward_scope = types.MethodType(OfflineGRPOTrainer._policy_forward_scope, scorer)
     return cast(OfflineGRPOTrainer, scorer)

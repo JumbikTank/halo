@@ -102,6 +102,14 @@ With `gradient_checkpointing: true`, every backward recomputes each decoder laye
 
 Independent of the switch, offline GRPO freezes the Python objects alive at train start out of the cyclic garbage collector (`GCFreezeCallback`), so a full collection does not walk the model and the dataset mid-step.
 
+### Step time: the compiled packed layer
+
+A padding-free training forward of one document (batch 1) on Qwen3 dense is bound by kernel launches: Qwen3-4B's eager layers launch each norm, rotary, activation and residual add through Python wrappers, and the GPU idles most of the step. Where the model qualifies, offline GRPO runs such a forward's decoder layers through one `torch.compile`d function (`halo/models/packed_decoder_layers.py`): transformers' own Qwen3 layer math with the token count symbolic, its norms, rotary and residuals fused, cuBLAS matmuls, FA3 called through a `halo::fa3_causal_varlen_*` op pair (`halo/models/attention/fa3_varlen.py`), and the backward one compiled graph. Only the fused kernels' rounding differs from the eager ones'. The layer compiles and warms forward and backward when the trainer is built, one row per token-count range its graphs serve, so no step compiles; the log says `compiling the packed decoder layer`, or why the layers run eagerly.
+
+- It applies to a dense `qwen3` model on `flash_attention_3` with SiLU, no attention dropout, no sliding window, plain bias-free projections (no PEFT) and unsharded parameters, on the padding-free path, outside `torch_compile`.
+- It serves a grad-enabled forward of one document whose q head-rows (tokens × attention heads) stay under 131,072, the calls liger-kernel 0.8.4 sends to its Triton rotary. A micro-batch of several rows, or a longer row, keeps the eager layers and their kernels.
+- On one H200, Qwen3-4B at sequence 6,144 and batch 1 (`qwen3-4b-offline-grpo-1gpu`, `HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1`), the step's median falls from 131.7 to 108.9 ms, and to 94.3 ms with the [multi-tensor AdamWBF16 launch](../../optimization/bf16-optimizer.md) on Hopper. Warming adds about 15 s before the first step on a cold compile cache.
+
 ### MoE balancing
 
 `moe_balancing: aux_loss` warns and does nothing (a policy-gradient loss adds no router aux term), or raises at construction with `output_router_logits` on and a positive `router_aux_loss_coef`. `bias_update` works on a family whose bias exports ([Callbacks](../callbacks.md#balancingbiascallback)). The recipes set `none`.

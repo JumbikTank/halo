@@ -20,6 +20,10 @@ The cached EP expert-weight quantize-dequantize round-trip is compiled for the p
 
 The chunked log-prob head's tile math is compiled on CUDA, one graph per direction serving every tile, with no fallback: a compile failure raises. Its temperature, logit scale and softcap are Python floats traced as symbolic inputs, the case of [Expert activations are not compiled](#expert-activations-are-not-compiled). `tests/cpu/kernels/test_head_logprob_tiles.py` holds each new value to the eager result on the C++ backend without a recompile, and `tests/gpu/kernels/test_chunked_logprob_precision.py` does so on CUDA. What compiles a graph, and the limit of 8 per tile function: [Chunked log-probs](../training-methods/async-grpo/performance.md#chunked-log-probs).
 
+## Offline GRPO's packed Qwen3 layer
+
+Offline GRPO compiles one Qwen3 dense decoder layer, as plain torch ops with every size symbolic, for its lone-document padding-free training forwards, where the step is bound by kernel launches. All layers share the graph, their weights passed as inputs, and FA3 enters it as a custom op pair. Inductor bounds each graph's token count to a range around the count it compiled at, so the trainer warms one row per range at construction. Liger's autograd functions do not survive the trace: compiling transformers' layer with Liger's kernels patched in broke the graph at Liger's `torch.compiler.disable`d dispatcher 13 times, ran slower than eager, and its losses parted from eager's from the second step (torch 2.11, liger-kernel 0.8.4). Scope and gates: [Offline GRPO → Step time](../training-methods/grpo/offline.md#step-time-the-compiled-packed-layer).
+
 ## Whole-model compilation (opt-in)
 
 ```yaml

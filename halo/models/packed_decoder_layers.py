@@ -1,10 +1,6 @@
 """Qwen3's dense decoder layer as one ``torch.compile``d function over a packed varlen row, for a training forward
-bound by kernel launches rather than GPU work. The eager layer launches each norm, rotary, activation and residual add
-as its own kernel through Python wrappers (Liger's among them) and dispatches every op through autograd; compiled with
-the token dimension symbolic, its norms, rotary and residuals fuse into a few Triton kernels, its matmuls stay cuBLAS
-calls, FA3 is called through :mod:`halo.models.attention.fa3_varlen`, and the backward is one compiled graph. The math
-is transformers' own Qwen3 layer (fp32 norm statistics, the activation dtype elsewhere); only the rounding of the fused
-kernels differs from the eager kernels'."""
+bound by kernel launches: its gate, the layer math (transformers' own, fp32 norm statistics), and :class:`PackedLayers`,
+which compiles, warms and installs it."""
 
 from __future__ import annotations
 
@@ -15,7 +11,6 @@ from contextlib import contextmanager
 import torch
 import torch.nn.functional as F
 from torch import nn
-from torch.distributed.tensor import DTensor
 
 from halo.models.attention.fa3_varlen import fa3_causal_varlen
 from halo.models.attention.selection import effective_attn_implementation
@@ -63,7 +58,8 @@ Attention = Callable[[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, in
 
 
 def packed_layers_refusal(model: nn.Module) -> str | None:
-    """Why ``model``'s decoder layers cannot run as :func:`build_packed_layer`'s function, or ``None``."""
+    """Why ``model``'s decoder layers cannot run as :func:`build_packed_layer`'s function, or ``None``. Sharded (TP or
+    FSDP) parameters are the caller's to refuse."""
     base = base_transformers_model(model)
     config = text_config(base.config)
     if config.model_type not in PACKED_LAYER_MODEL_TYPES:
@@ -83,8 +79,6 @@ def packed_layers_refusal(model: nn.Module) -> str | None:
             norm = layer.get_submodule(name)
             if getattr(norm, "offset", 0.0) or getattr(norm, "casting_mode", "llama") != "llama":
                 return f"{name} scales by an offset weight or casts as {norm.casting_mode!r}"
-    if any(isinstance(parameter, DTensor) for parameter in base.parameters()):
-        return "the parameters are sharded (TP or FSDP)"
     return None
 
 
@@ -150,9 +144,14 @@ def _packed_forward(
 
 
 class PackedLayers:
-    """``model``'s packed layer compiled with every size symbolic (the weights', parameters, stay static) and warmed
-    forward and backward on rows spanning every length it serves at construction, so no training step compiles; a layer that does not
-    compile raises there. :meth:`scope` runs every decoder layer through it."""
+    """The eager layer launches each norm, rotary, activation and residual add as its own kernel through Python wrappers
+    and dispatches every op through autograd; compiled, its norms, rotary and residuals fuse into a few Triton kernels,
+    its matmuls stay cuBLAS calls, FA3 runs through :mod:`halo.models.attention.fa3_varlen`, and the backward is one
+    graph. Only the fused kernels' rounding differs from the eager ones'.
+
+    ``model``'s packed layer is compiled with every size symbolic (the weights', parameters, stay static) and warmed
+    forward and backward on rows spanning every length it serves at construction, so no training step compiles; a
+    layer that does not compile raises there. :meth:`scope` runs every decoder layer through it."""
 
     def __init__(self, model: nn.Module):
         backbone = backbone_with_layers(base_transformers_model(model))
