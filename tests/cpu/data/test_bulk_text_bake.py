@@ -32,6 +32,7 @@ from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.preprocessed.prepare_dataset_tool import PrepareDatasetArguments, load_input_dataset
 from halo.data.preprocessed.tokenization import tokenize_dataset
+from halo.data.sources import parquet_pages
 from halo.data.sources.loading import reload_in_memory_parquet
 from tests.common.models import NEMOTRON_3_5_LIGHTNING, QWEN3_0_6B
 from tests.common.tiny_models import word_level_tokenizer
@@ -387,6 +388,50 @@ def test_without_the_variable_a_local_parquet_loads_through_datasets(tmp_path, m
     pq.write_table(pa.table({"text": ["one", "two"]}), path)
     loaded = load_input_dataset(PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out")))["train"]
     assert loaded.cache_files
+
+
+# How pyarrow writes the file; past ``dictionary_pagesize_limit`` its pages fall back from dictionary to plain.
+_PAGE_LAYOUTS = {
+    "dictionary falling back to plain pages": {},
+    "plain pages only": {"use_dictionary": False},
+    "every page dictionary-encoded": {"dictionary_pagesize_limit": 1 << 20},
+    "data page v2": {"data_page_version": "2.0"},
+    "zstd and a page index": {"compression": "zstd", "write_page_index": True},
+    "several row groups": {"row_group_size": 700, "use_dictionary": False},
+}
+
+
+@pytest.mark.parametrize("layout", list(_PAGE_LAYOUTS))
+def test_a_parquet_string_column_decodes_in_page_windows_as_read_table(layout: str, tmp_path, monkeypatch) -> None:
+    """A string column decoded in windows of whole pages on threads gives ``pq.read_table``'s rows, schema and
+    metadata, nulls and the other columns included, for each page layout pyarrow writes."""
+    monkeypatch.setattr(parquet_pages, "_WINDOWED_CHUNK_BYTES", 1)
+    texts = _corpus(3000, seed=1)
+    if layout == "every page dictionary-encoded":
+        texts = [texts[index % 40] for index in range(3000)]
+    path = tmp_path / "sample.parquet"
+    table = pa.table({"id": [str(index) for index in range(3000)], "text": texts, "n": list(range(3000))})
+    pq.write_table(table, path, data_page_size=8_000, **{"dictionary_pagesize_limit": 20_000, **_PAGE_LAYOUTS[layout]})
+    read = parquet_pages.read_table_parallel(str(path), 4)
+    assert read.equals(pq.read_table(path)) and read.schema.equals(pq.read_table(path).schema, check_metadata=True)
+    assert (
+        read.column("text").num_chunks > pq.ParquetFile(path).metadata.num_row_groups or "dictionary-encoded" in layout
+    )
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        pa.table({"text": pa.array(["a", None, "bc"] * 50, pa.large_string())}),
+        pa.table({"text": ["a", None, "bc"] * 50, "nested": [[1, 2]] * 150}),
+    ],
+    ids=["large_string", "nested column"],
+)
+def test_a_parquet_layout_not_windowed_reads_through_read_table(table: pa.Table, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(parquet_pages, "_WINDOWED_CHUNK_BYTES", 1)
+    path = tmp_path / "sample.parquet"
+    pq.write_table(table, path)
+    assert parquet_pages.read_table_parallel(str(path), 4).equals(pq.read_table(path))
 
 
 @pytest.mark.skipif(not os.environ.get(_SAMPLE_ENV), reason=f"{_SAMPLE_ENV} names no pinned sample parquet")
