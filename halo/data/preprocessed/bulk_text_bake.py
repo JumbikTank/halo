@@ -6,9 +6,11 @@ a refused split, or any split without the variable, takes the per-row path uncha
 from __future__ import annotations
 
 import ctypes
+import json
 import logging
-import multiprocessing
 import os
+import pickle
+import subprocess
 import sys
 import threading
 from bisect import bisect_left, insort
@@ -16,6 +18,7 @@ from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from itertools import pairwise
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -25,12 +28,14 @@ from datasets import Dataset
 from datasets.fingerprint import generate_random_fingerprint
 from datasets.table import InMemoryTable
 from tokenizers import Tokenizer as BackendTokenizer
-from tokenizers.models import BPE
 from transformers import PreTrainedTokenizerBase
+from transformers.models.auto.tokenization_auto import TOKENIZER_MAPPING_NAMES
 from transformers.tokenization_utils_tokenizers import TokenizersBackend
 
 from halo.data.pipeline.coordinated_map import resolve_map_num_proc
 from halo.data.pipeline.rejected_rows import report_rejected_rows
+from halo.data.preprocessed import tokenizer_file_check
+from halo.data.preprocessed.tokenizer_file_check import gigatoken_family
 from halo.env import env_flag
 from halo.hardware import available_cpu_count
 from halo.model_loading.tokenizer_backend import TOKENIZER_BACKENDS, equivalence_probes, gigatoken
@@ -42,8 +47,6 @@ except ImportError:  # gigatoken's own dependency: absent with it, when bulk_tex
     ak = None
 
 if TYPE_CHECKING:
-    from multiprocessing.connection import Connection
-
     from halo.data.preprocessed.metadata import PreprocessingConfig
 
 logger = logging.getLogger(__name__)
@@ -61,9 +64,24 @@ _CHECKED_DOCUMENTS = 16
 _CHECKED_DOCUMENT_MAX_BYTES = 1 << 15
 # The longest kept document up to this size is checked too, so a long document is never left out of the check.
 _LONGEST_CHECKED_DOCUMENT_BYTES = 1 << 18
-# How long the bake waits for its forked process's report (about a second on the reference rows) before it kills the
-# process and loads the tokenizer itself: a fork taken while another thread held a lock may never report.
+# How long the bake waits for its tokenizer.json check (about a second on the reference rows) before it loads the
+# tokenizer through transformers itself.
 _REPORT_TIMEOUT_SECONDS = 120
+# tokenizer_config.json keys transformers takes without changing what its call encodes with add_special_tokens=False
+# (the special tokens among them are checked against tokenizer.json, split_special_tokens only when false).
+_INERT_CONFIG_KEYS = frozenset(
+    {
+        *("tokenizer_class", "backend", "model_max_length", "processor_class", "clean_up_tokenization_spaces"),
+        *("fix_mistral_regex", "split_special_tokens", "response_template", "chat_template", "model_input_names"),
+        *("padding_side", "truncation_side", "added_tokens_decoder", "extra_special_tokens"),
+        *("additional_special_tokens", "bos_token", "eos_token", "unk_token", "sep_token", "pad_token"),
+        *("cls_token", "mask_token"),
+    }
+)
+# The class names transformers loads a tokenizer.json alone as.
+_BACKEND_CLASSES = ("TokenizersBackend", "PreTrainedTokenizerFast")
+_NOT_GIGATOKEN_FAMILY = "gigatoken encodes byte-level BPE and byte-fallback BPE models only"
+_SPECIAL_TOKEN_KEYS = ("bos_token", "eos_token", "unk_token", "sep_token", "pad_token", "cls_token", "mask_token")
 # A code point RE2's Unicode tables (pyarrow's) leave unassigned, as they do every letter and mark of Unicode 16 and
 # 17, which gigatoken 0.9.0 and tokenizers 0.23.1 can split apart: every kept document holding one is checked too.
 _UNASSIGNED = r"[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{C}]"
@@ -71,6 +89,7 @@ _UNASSIGNED = r"[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{C}]"
 _MAX_CHUNK_VALUES = (1 << 31) - 1
 # glibc's mallopt M_TRIM_THRESHOLD and M_TOP_PAD: (option, padded, glibc's default).
 _GLIBC_HEAP = ((-1, 1 << 30, 128 << 10), (-2, 256 << 20, 0))
+_PADDED_HEAP_ENV = {"MALLOC_TRIM_THRESHOLD_": str(1 << 30), "MALLOC_TOP_PAD_": str(256 << 20)}
 
 
 def bulk_bake_requested() -> bool:
@@ -119,8 +138,8 @@ def _tokenizer_refusal(tokenizer: Any) -> str | None:
         return f"{kind.__name__} encodes through a call of its own"
     if tokenizer.split_special_tokens:
         return "split_special_tokens encodes special tokens as text"
-    if not _gigatoken_family(tokenizer.backend_tokenizer):
-        return "gigatoken encodes byte-level BPE and byte-fallback BPE models only"
+    if not gigatoken_family(tokenizer.backend_tokenizer):
+        return _NOT_GIGATOKEN_FAMILY
     return None
 
 
@@ -138,21 +157,23 @@ def _text_refusal(dataset: Dataset, config: PreprocessingConfig) -> str | None:
 
 
 class LoadingTokenizer:
-    """The tokenizer ``load`` returns, for a bake the bulk path may take: loaded and checked in a forked process
-    (:func:`_report_tokenizer`) while this one builds gigatoken's encoder from ``tokenizer_file``
-    (:meth:`file_encoder`) and encodes with it, the tokenizer's Python load and gigatoken's each holding its process's
-    GIL. The file encoder's ids stand on the report: the tokenizer passes the bulk path's checks and its backend
-    serializes to the file byte for byte. Any attribute is the tokenizer's, loaded in this process (:meth:`loaded`), as
-    is the per-row path's. glibc's heap is padded until the report or that load (:func:`_pad_glibc_heap`)."""
+    """The tokenizer ``load`` returns, for a bake the bulk path may take, loaded through transformers only when needed
+    (:meth:`loaded`, which any attribute and the per-row path take). Meanwhile this process builds gigatoken's encoder
+    from ``tokenizer_file`` (:meth:`file_encoder`) and encodes with it, while a child process loads the file with
+    tokenizers alone and spot-checks it (:mod:`tokenizer_file_check`). The file encoder's ids stand on that report
+    and on the directory's files proving transformers would load the tokenizer as the file alone
+    (:func:`_files_refusal`); else the tokenizer is loaded through transformers. glibc's heap is padded until then
+    (:func:`_pad_glibc_heap`)."""
 
     def __init__(self, load: Callable[[], Any], tokenizer_file: str) -> None:
-        self._load, self._file, self._tokenizer, self._encoder, self._sent = load, tokenizer_file, None, None, False
+        self._load, self._file, self._tokenizer, self._encoder, self._sent = load, tokenizer_file, None, None, None
+        self.directory = os.path.dirname(tokenizer_file)
+        self._refusal, self._declared = _files_refusal(self.directory)
         _pad_glibc_heap(True)
-        context = multiprocessing.get_context("fork")
-        self._pipe, child = context.Pipe()
-        self._process = context.Process(target=_report_tokenizer, args=(load, tokenizer_file, child), daemon=True)
-        self._process.start()
-        child.close()
+        script = [sys.executable, tokenizer_file_check.__file__, tokenizer_file]
+        # The child's own glibc heap padded as this one's is, and its probe encode on every CPU it may use.
+        env = {**_PADDED_HEAP_ENV, **os.environ, "TOKENIZERS_PARALLELISM": "true"}
+        self._process = subprocess.Popen(script, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
 
     def loaded(self) -> Any:
         if self._tokenizer is None:
@@ -173,26 +194,34 @@ class LoadingTokenizer:
         return self._encoder or None
 
     def send(self, documents: list[str]) -> None:
-        """The spot check's documents to the forked process, on a thread so a full pipe never blocks this one."""
-        if not self._sent:
-            self._sent = True
-            threading.Thread(target=self._pipe.send, args=(documents,), daemon=True).start()
+        """The spot check's probes and ``documents`` to the child process, on a thread that collects its report."""
+        if self._sent is None:
+            specials = SimpleNamespace(all_special_tokens=self._declared.get("specials", []), chat_template=None)
+            probes = pickle.dumps([*equivalence_probes(specials), *documents])
+            self._sent = threading.Thread(target=self._collect, args=(probes,), daemon=True)
+            self._sent.start()
+
+    def _collect(self, probes: bytes) -> None:
+        try:
+            self._output = self._process.communicate(probes, timeout=_REPORT_TIMEOUT_SECONDS)[0]
+        except (OSError, subprocess.TimeoutExpired):
+            self._process.kill()
+            self._output = b""
 
     def report(self, documents: list[str]) -> dict:
-        """The forked process's report (:func:`_report_tokenizer`) once it has ``documents`` (:meth:`send`); an
-        ``error`` when the process died or sent nothing within :data:`_REPORT_TIMEOUT_SECONDS`."""
+        """The check's ``refusal`` (None when the file encoder may stand), the ``eos_token_id`` transformers would
+        give, and the spot check's ``probes`` and ``expected`` ids (:meth:`send`)."""
         self.send(documents)
-        try:
-            if self._pipe.poll(_REPORT_TIMEOUT_SECONDS):
-                report = self._pipe.recv()
-            else:
-                report = {"error": f"no report in {_REPORT_TIMEOUT_SECONDS} s"}
-                self._process.kill()
-        except (EOFError, OSError) as error:  # the process died: the tokenizer is loaded here instead
-            report = {"error": repr(error)}
-        self._process.join()
+        assert self._sent is not None
+        self._sent.join()
         _pad_glibc_heap(False)
-        return report
+        try:
+            checked = pickle.loads(self._output)
+        except (pickle.UnpicklingError, EOFError):
+            return {"refusal": f"tokenizer_file_check.py exited {self._process.returncode} with no report"}
+        refusal = self._refusal or _checked_file_refusal(self._declared, checked)
+        names = {token["content"]: index for index, token in checked["added"].items()}
+        return {"refusal": refusal, "eos_token_id": names.get(self._declared.get("eos")), **checked}
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -207,8 +236,8 @@ def loaded_tokenizer(tokenizer: Any) -> Any:
 
 def _pad_glibc_heap(padded: bool) -> None:
     """glibc's heap padded (or back to glibc's defaults): grown 256 MiB at a time and trimmed only past 1 GiB free,
-    as the tokenizer's load and gigatoken's build grow and free it many times over; by default glibc hands any 128 KiB
-    free at its top back, and the pages fault in again. Left alone off glibc and where the environment sets either."""
+    as gigatoken's build grows and frees it many times over; by default glibc hands any 128 KiB free at its top back,
+    and the pages fault in again. Left alone off glibc and where the environment sets either."""
     if sys.platform != "linux" or {"MALLOC_TRIM_THRESHOLD_", "MALLOC_TOP_PAD_"} & os.environ.keys():
         return
     try:
@@ -219,42 +248,69 @@ def _pad_glibc_heap(padded: bool) -> None:
         mallopt(option, padding if padded else default)
 
 
-def _report_tokenizer(load: Callable[[], Any], tokenizer_file: str, pipe: Connection) -> None:
-    """In the forked process: the tokenizer ``load`` returns, as (``refusal``) the bulk path refuses it, else whether
-    its backend serializes to ``tokenizer_file`` (``file``, :func:`_serializes_to`; the file's encoder is then
-    :func:`build_bulk_encoder`'s), its ``eos_token_id`` and ``name``, and its spot-check ``probes`` and their
-    ``expected`` ids over the documents the parent sends; ``error`` when any of it raised."""
-    try:
-        tokenizer = load()
-        report = {"refusal": _tokenizer_refusal(tokenizer)}
-        if report["refusal"] is None:
-            same = _serializes_to(tokenizer.backend_tokenizer, tokenizer_file)
-            report |= {"file": same, "eos_token_id": tokenizer.eos_token_id, "name": tokenizer.name_or_path}
-        documents = pipe.recv()
-        if report["refusal"] is None:
-            report["probes"], report["expected"] = _probe_ids(tokenizer, documents)
-    except Exception as error:  # any failure is the parent's to meet, loading the tokenizer itself
-        report = {"error": f"{type(error).__name__}: {error}"}
-    pipe.send(report)
-
-
-def _serializes_to(backend: BackendTokenizer, path: str) -> bool:
-    """Whether ``backend``, without truncation or padding, serializes to the file at ``path`` byte for byte."""
-    if backend.truncation is not None or backend.padding is not None:
-        return False
+def _json_file(directory: str, name: str) -> Any:
+    path = os.path.join(directory, name)
+    if not os.path.isfile(path):
+        return None
     with open(path, encoding="utf-8") as handle:
-        return backend.to_str(pretty=True) == handle.read()
+        return json.load(handle)
 
 
-def _gigatoken_family(backend: BackendTokenizer) -> bool:
-    """A BPE model gigatoken encodes: byte-level (a ``ByteLevel`` pre-tokenizer) or with byte fallback."""
-    model = backend.model
-    if not isinstance(model, BPE):
-        return False
-    if model.byte_fallback:
-        return True
-    pre_tokenizer = backend.pre_tokenizer
-    return pre_tokenizer is not None and b'"ByteLevel"' in pre_tokenizer.__getstate__()
+def _files_refusal(directory: str) -> tuple[str | None, dict]:
+    """Why transformers might load the tokenizer in ``directory`` as other than its tokenizer.json alone, or None,
+    with what the files declare: ``eos``, the special tokens (``specials``) transformers adds unless tokenizer.json
+    holds them, and tokenizer_config's ``decoder`` (added_tokens_decoder). Refused: an added_tokens.json or
+    tokenizer.model; a tokenizer_config.json missing, naming a class other than TokenizersBackend (or its
+    PreTrainedTokenizerFast alias), setting fix_mistral_regex or split_special_tokens, or any key outside
+    :data:`_INERT_CONFIG_KEYS`; a config.json with an ``auto_map`` or a model type transformers maps to another
+    tokenizer class; EOS named differently in special_tokens_map.json and tokenizer_config.json."""
+    if {"added_tokens.json", "tokenizer.model"} & set(os.listdir(directory)):
+        return "the directory holds an added_tokens.json or tokenizer.model", {}
+    config, model = _json_file(directory, "tokenizer_config.json"), _json_file(directory, "config.json") or {}
+    if not isinstance(config, dict) or not isinstance(model, dict):
+        return "no tokenizer_config.json", {}
+    if unknown := sorted(config.keys() - _INERT_CONFIG_KEYS):
+        return f"tokenizer_config.json sets {unknown}", {}
+    if config.get("tokenizer_class") not in _BACKEND_CLASSES or config.get("fix_mistral_regex"):
+        return f"tokenizer_config.json names {config.get('tokenizer_class')!r} or fixes the Mistral regex", {}
+    if config.get("split_special_tokens") or "auto_map" in model:
+        return "split_special_tokens or an auto_map", {}
+    if TOKENIZER_MAPPING_NAMES.get(model.get("model_type")) not in (None, *_BACKEND_CLASSES):
+        return f"transformers maps model type {model.get('model_type')!r} to its own tokenizer class", {}
+    declared = [config, _json_file(directory, "special_tokens_map.json") or {}]
+    specials = [value for source in declared for value in _named_tokens(source)]
+    eos = {_content(source["eos_token"]) for source in declared if source.get("eos_token")}
+    if len(eos) > 1:
+        return f"special_tokens_map.json and tokenizer_config.json name different EOS tokens {sorted(eos)}", {}
+    decoder = {int(index): token for index, token in (config.get("added_tokens_decoder") or {}).items()}
+    return None, {"eos": next(iter(eos), None), "specials": specials, "decoder": decoder}
+
+
+def _content(token: Any) -> str:
+    return token["content"] if isinstance(token, dict) else token
+
+
+def _named_tokens(source: dict) -> list[str]:
+    """The special tokens a tokenizer_config.json or special_tokens_map.json names, which transformers adds."""
+    extra = source.get("extra_special_tokens") or []
+    extra = list(extra.values()) if isinstance(extra, dict) else list(extra)
+    named = [source[key] for key in _SPECIAL_TOKEN_KEYS if source.get(key)]
+    return [_content(token) for token in [*named, *extra, *(source.get("additional_special_tokens") or [])]]
+
+
+def _checked_file_refusal(declared: dict, checked: dict) -> str | None:
+    """Why tokenizer.json (``checked``, the child's report) does not already hold what the files declare
+    (``declared``), so transformers would add or change tokens as it loads, or None."""
+    if not checked["family"]:
+        return _NOT_GIGATOKEN_FAMILY
+    if checked["padded"]:
+        return "tokenizer.json sets truncation or padding"
+    names = {token["content"] for token in checked["added"].values()}
+    if missing := sorted(set(declared["specials"]) - names):
+        return f"transformers would add special tokens tokenizer.json lacks: {missing[:5]}"
+    if any(checked["added"].get(index) != token for index, token in declared["decoder"].items()):
+        return "tokenizer_config.json's added_tokens_decoder differs from tokenizer.json's added tokens"
+    return None
 
 
 def bulk_text_path(dataset: Dataset, tokenizer: Any, config: PreprocessingConfig, split_name: str) -> Any | None:
@@ -397,15 +453,16 @@ def _divergence(encoder: Any, name: str, probes: list[str], expected: list[list[
 def _checked_encoder(tokenizer: Any, encoder: Any, documents: list[str]) -> tuple[Any, int | None, str | None]:
     """The encoder the bulk ids stand under and the tokenizer's EOS id, once the spot check passes over ``documents``
     (:func:`_probe_ids`, :func:`_divergence`); else a refusal. A :class:`LoadingTokenizer`'s file encoder stands on
-    its forked process's report; a tokenizer whose backend is not its file's is loaded here and built into its own."""
+    its check's report (:meth:`LoadingTokenizer.report`); refused there, the tokenizer is loaded through transformers
+    here and its live backend built into the encoder."""
     if isinstance(tokenizer, LoadingTokenizer):
         from_file = encoder is tokenizer.file_encoder()
-        report = tokenizer.report(documents) if from_file else {}
-        if report.get("refusal"):
-            return None, None, report["refusal"]
-        if report.get("file"):
-            refusal = _divergence(encoder, report["name"], report["probes"], report["expected"])
+        report = tokenizer.report(documents) if from_file else {"refusal": "no file encoder"}
+        if report["refusal"] is None:
+            refusal = _divergence(encoder, tokenizer.directory, report["probes"], report["expected"])
             return encoder, report["eos_token_id"], refusal
+        if from_file:
+            logger.info(f"The bulk bake loads the tokenizer through transformers: {report['refusal']}")
         tokenizer = tokenizer.loaded()
         if from_file:
             if (refusal := _tokenizer_refusal(tokenizer)) is not None:

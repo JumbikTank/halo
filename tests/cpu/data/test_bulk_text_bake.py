@@ -4,10 +4,11 @@ refusal, the variable unset among them, leaving the per-row path."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
-import time
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -372,11 +373,18 @@ def test_a_tokenizer_gigatoken_cannot_load_takes_the_per_row_path(
     assert replace(baked["metadata"], created_at="") == replace(stock["metadata"], created_at="")
 
 
-def _loading(tokenizer: Any, directory, loaded: Any = None) -> bulk_text_bake.LoadingTokenizer:
-    """A :class:`LoadingTokenizer` over ``tokenizer`` saved to ``directory``, loading ``loaded``, else the saved
-    tokenizer as transformers loads it."""
-    tokenizer.save_pretrained(directory)
-    load = (lambda: loaded) if loaded is not None else (lambda: AutoTokenizer.from_pretrained(directory))
+def _tokenizer_directory(tokenizer: Any, directory, **config) -> Any:
+    """``tokenizer``'s tokenizer.json in ``directory`` with a tokenizer_config.json naming TokenizersBackend, its EOS
+    and ``config``: what transformers loads as the file alone, unless ``config`` says otherwise."""
+    directory.mkdir(parents=True, exist_ok=True)
+    tokenizer.backend_tokenizer.save(str(directory / "tokenizer.json"))
+    tokenizer_config = {"tokenizer_class": "TokenizersBackend", "eos_token": tokenizer.eos_token, **config}
+    (directory / "tokenizer_config.json").write_text(json.dumps(tokenizer_config))
+    return directory
+
+
+def _loading(directory) -> bulk_text_bake.LoadingTokenizer:
+    load = lambda: AutoTokenizer.from_pretrained(directory)  # noqa: E731
     return bulk_text_bake.LoadingTokenizer(load, str(directory / "tokenizer.json"))
 
 
@@ -384,67 +392,74 @@ def _loading(tokenizer: Any, directory, loaded: Any = None) -> bulk_text_bake.Lo
 def test_a_loading_tokenizer_bakes_with_its_file_encoder(
     name: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path
 ) -> None:
-    """The encoder gigatoken builds from tokenizer.json while the tokenizer loads in its forked process gives the
-    per-row map's rows, and stands on that process's report: the loaded backend is never built into an encoder."""
-    tokenizer = _tokenizer(name)
+    """For files transformers loads as tokenizer.json alone, the encoder gigatoken builds from the file stands on the
+    child's check, transformers never loads the tokenizer in the bake, and the rows are the per-row map's under the
+    tokenizer transformers loads from the directory."""
+    directory = _tokenizer_directory(_tokenizer(name), tmp_path / "tokenizer")
     config = _config(name)
     dataset = Dataset.from_dict({"text": _corpus(600)})
-    loading = _loading(tokenizer, tmp_path)
+    loading = _loading(directory)
     monkeypatch.setattr(bulk_text_bake, "build_bulk_encoder", lambda _: pytest.fail("the file encoder did not stand"))
     caplog.set_level(logging.WARNING, logger=bulk_text_bake.__name__)
     bulk = tokenize_dataset(dataset, loading, config)
-    assert not _fallback_warnings(caplog)
+    assert not _fallback_warnings(caplog) and loading._tokenizer is None
     _per_row(monkeypatch)
     columns = ("input_ids", "attention_mask")
-    assert _rows(bulk, columns) == _rows(tokenize_dataset(dataset, tokenizer, config), columns)
+    expected = tokenize_dataset(dataset, AutoTokenizer.from_pretrained(directory), config)
+    assert _rows(bulk, columns) == _rows(expected, columns)
 
 
-@pytest.mark.parametrize("loaded", ["an added token", "split_special_tokens"])
-def test_a_loaded_tokenizer_unlike_its_file_never_keeps_the_file_encoders_ids(
-    loaded: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path
-) -> None:
-    """transformers may change the backend as it loads: a token added past the file is encoded in bulk under the
-    loaded backend's own encoder, and a loaded tokenizer the bulk path refuses is tokenized row by row with the
-    fallback WARNING; either way the rows are the per-row map's under the loaded tokenizer."""
+# Files under which transformers may load a tokenizer otherwise than its tokenizer.json alone: (tokenizer_config.json
+# keys, another file's name and text).
+_FILE_FALLBACKS = {
+    "a special token tokenizer.json lacks": ({"extra_special_tokens": ["<|zqxj|>"]}, None),
+    "split_special_tokens": ({"split_special_tokens": True}, None),
+    "a tokenizer_config key outside the inert ones": ({"add_prefix_space": True}, None),
+    "another tokenizer class": ({"tokenizer_class": "Qwen2Tokenizer"}, None),
+    "the Mistral regex fix": ({"fix_mistral_regex": True}, None),
+    "a model type with its own tokenizer class": ({}, ("config.json", '{"model_type": "qwen2"}')),
+    "an added_tokens.json": ({}, ("added_tokens.json", "{}")),
+    "EOS named otherwise in special_tokens_map.json": ({}, ("special_tokens_map.json", '{"eos_token": "<|zqxj|>"}')),
+    "added_tokens_decoder flags unlike tokenizer.json's": ({"added_tokens_decoder": "eos lstrip"}, None),
+}
+
+
+@pytest.mark.parametrize("fallback", list(_FILE_FALLBACKS))
+def test_files_transformers_may_load_otherwise_take_the_transformers_load(fallback: str, tmp_path) -> None:
+    """Each file layout under which transformers may encode otherwise than tokenizer.json alone sends the bake to
+    transformers' own load, inside the bake: the rows are the ones the bake gives that tokenizer itself."""
     tokenizer = _tokenizer(QWEN3_0_6B)
-    tokenizer.save_pretrained(tmp_path / "saved")
-    if loaded == "an added token":
-        live = AutoTokenizer.from_pretrained(tmp_path / "saved")
-        live.add_tokens(["<|zqxj|>"], special_tokens=True)
-    else:
-        live = AutoTokenizer.from_pretrained(tmp_path / "saved", split_special_tokens=True)
+    config_keys, other_file = _FILE_FALLBACKS[fallback]
+    if config_keys.get("added_tokens_decoder"):
+        flags = {**tokenizer.backend_tokenizer.get_added_tokens_decoder()[tokenizer.eos_token_id].__getstate__()}
+        config_keys = {"added_tokens_decoder": {str(tokenizer.eos_token_id): {**flags, "lstrip": True}}}
+    directory = _tokenizer_directory(tokenizer, tmp_path / "tokenizer", **config_keys)
+    if other_file:
+        (directory / other_file[0]).write_text(other_file[1])
     config = _config(QWEN3_0_6B)
-    dataset = Dataset.from_dict({"text": ["one <|zqxj|> two", "<|im_end|> three", "four"]})
-    caplog.set_level(logging.WARNING, logger=bulk_text_bake.__name__)
-    rows = tokenize_dataset(dataset, _loading(tokenizer, tmp_path, live), config)
-    fallback = _fallback_warnings(caplog)
-    assert len(fallback) == (loaded == "split_special_tokens"), fallback
-    _per_row(monkeypatch)
-    assert rows.to_dict() == tokenize_dataset(dataset, live, config).to_dict()
+    dataset = Dataset.from_dict({"text": ["one <|zqxj|> two", "<|im_end|> three", " four<|endoftext|>"]})
+    loading = _loading(directory)
+    rows = tokenize_dataset(dataset, loading, config)
+    assert loading._tokenizer is not None
+    assert rows.to_dict() == tokenize_dataset(dataset, AutoTokenizer.from_pretrained(directory), config).to_dict()
 
 
-def test_a_forked_load_that_never_reports_is_killed_and_the_tokenizer_loads_here(
+def test_a_file_check_that_never_reports_takes_the_transformers_load(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
-    """A fork taken while another thread held a lock may hang: past the timeout the bake kills its process, loads the
-    tokenizer itself and gives the per-row map's rows."""
-    tokenizer = _tokenizer(QWEN3_0_6B)
-    tokenizer.save_pretrained(tmp_path)
-    parent = os.getpid()
-
-    def load():
-        if os.getpid() != parent:
-            time.sleep(3600)
-        return AutoTokenizer.from_pretrained(tmp_path)
-
+    """A child check that never reports is killed past the timeout, and the tokenizer is loaded through
+    transformers: the rows are the per-row map's."""
+    directory = _tokenizer_directory(_tokenizer(QWEN3_0_6B), tmp_path / "tokenizer")
+    (tmp_path / "hang.py").write_text("import time\ntime.sleep(3600)\n")
+    monkeypatch.setattr(bulk_text_bake, "tokenizer_file_check", SimpleNamespace(__file__=str(tmp_path / "hang.py")))
     monkeypatch.setattr(bulk_text_bake, "_REPORT_TIMEOUT_SECONDS", 1)
     config = _config(QWEN3_0_6B)
     dataset = Dataset.from_dict({"text": _corpus(50)})
-    loading = bulk_text_bake.LoadingTokenizer(load, str(tmp_path / "tokenizer.json"))
+    loading = _loading(directory)
     rows = tokenize_dataset(dataset, loading, config)
-    assert not loading._process.is_alive()
+    assert loading._process.poll() is not None and loading._tokenizer is not None
     _per_row(monkeypatch)
-    assert rows.to_dict() == tokenize_dataset(dataset, tokenizer, config).to_dict()
+    assert rows.to_dict() == tokenize_dataset(dataset, AutoTokenizer.from_pretrained(directory), config).to_dict()
 
 
 def test_load_tokenizer_starts_loading_a_bulk_bakes_tokenizer(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
