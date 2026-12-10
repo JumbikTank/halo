@@ -188,6 +188,24 @@ def test_a_padded_batch_matches_eager():
     assert _gap(flex[real], eager[real]) < TOLERANCE
 
 
+def test_a_batch_of_alike_rows_runs_in_one_call_and_matches_eager():
+    """Rows without padding share their documents and window, so one mask covers them and each layer makes one call
+    for the whole batch."""
+    model = _model()
+    input_ids = _ids(model, 3, LENGTH)
+    eager = _logits(model, "eager", input_ids)
+    calls: list = []
+    with kernel_on_cpu(calls):
+        flex = _logits(model, INKLING2_RELATIVE_FLEX, input_ids)
+    assert len(calls) == model.config.num_hidden_layers, "one call per layer"
+    assert _gap(flex, eager) < TOLERANCE
+    (shared,) = kernel._row_block_masks(torch.arange(_MASK_LENGTH).unsqueeze(0), None, 300, 3, _MASK_LENGTH)
+    reference = _dense_reference(torch.arange(_MASK_LENGTH).unsqueeze(0), None, 300, 3, _MASK_LENGTH)
+    assert torch.equal(
+        create_mask(shared.mask_mod, 1, 1, _MASK_LENGTH, _MASK_LENGTH, device="cpu")[0, 0], reference[2]
+    )
+
+
 def test_an_uncached_forward_builds_no_dense_relative_distance():
     """transformers 5.24 builds two int64 ``[q_len, kv_len]`` distance matrices per forward, of which the kernel reads
     the shape alone: every layer gets a zero-stride view."""

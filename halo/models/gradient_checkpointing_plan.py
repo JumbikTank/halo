@@ -3,6 +3,7 @@ step. Policies replay the same forward, so losses and gradients match full check
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,6 +21,32 @@ DENSE_BUDGET_FRACTION = 0.85
 EP_BUDGET_FRACTION = 0.75
 PLAN_OFF_REMEDY = (
     "Set gradient_checkpointing_plan: off (with gradient_checkpointing_kwargs.every_n_layers for a fixed policy)"
+)
+
+
+@dataclass(frozen=True)
+class MemoryReader:
+    """A step's memory readings: host-side allocator stats on CUDA (no device sync), and the device bytes outside the
+    allocator."""
+
+    allocated: Callable[[], int]
+    peak: Callable[[], int]
+    reserved_peak: Callable[[], int]
+    reset_peak: Callable[[], None]
+    non_torch: Callable[[], int]
+
+
+def _cuda_non_torch_bytes() -> int:
+    free, total = torch.cuda.mem_get_info()
+    return (total - free) - torch.cuda.memory_reserved()
+
+
+CUDA_MEMORY = MemoryReader(
+    torch.cuda.memory_allocated,
+    torch.cuda.max_memory_allocated,
+    torch.cuda.max_memory_reserved,
+    torch.cuda.reset_peak_memory_stats,
+    _cuda_non_torch_bytes,
 )
 
 
@@ -148,11 +175,19 @@ def candidate_policies(num_layers: int) -> list[int]:
 
 
 def plan_budget_bytes(step: StepMemory, total_device_bytes: int, ep_group_size: int) -> int:
-    """The budget fraction net of the memory outside the allocator, scaled by the measured allocated-to-reserved ratio,
-    since the device holds what the allocator reserves, fragmentation included."""
+    """The plan's :func:`allocated_budget_bytes` from the measured step, with more headroom under EP."""
     fraction = EP_BUDGET_FRACTION if ep_group_size > 1 else DENSE_BUDGET_FRACTION
-    device_share = int(total_device_bytes * fraction) - step.non_torch_bytes
-    return device_share * step.peak // max(step.reserved_peak, step.peak)
+    return allocated_budget_bytes(total_device_bytes, fraction, step.non_torch_bytes, step.peak, step.reserved_peak)
+
+
+def allocated_budget_bytes(
+    total_device_bytes: int, fraction: float, non_torch_bytes: int, peak: int, reserved_peak: int
+) -> int:
+    """The allocated bytes a step may peak at: ``fraction`` of the device net of the memory outside the allocator,
+    scaled by a measured step's allocated-to-reserved ratio, since the device holds what the allocator reserves,
+    fragmentation included."""
+    device_share = int(total_device_bytes * fraction) - non_torch_bytes
+    return device_share * peak // max(reserved_peak, peak)
 
 
 def resolve_policy(step: StepMemory, num_layers: int, budget_bytes: int, floor_index: int = 0) -> tuple[int, int]:

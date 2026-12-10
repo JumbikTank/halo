@@ -92,6 +92,11 @@ the default.
   - `HALO_FLEX_SLIDING=0` on every rank: FlexAttention on SDPA runs of
     sliding-window models such as Gemma 4 and Step-3.7. A `full_determinism`
     run of such a model on more than one GPU needs it too.
+- **Inkling 2 or Inkling-2-Mini, to rule out a step-time optimization:** each of
+  these, on by default, goes back to the plain path when set to `0`
+  ([Inkling 2](../agent-docs/models/inkling2.md#architecture) ↗).
+  - `HALO_INKLING2_COMPILED_LAYERS=0`: the decoder layers run eager.
+  - `HALO_INKLING2_RECOMPUTE_BUDGET=0`: every checkpointed layer recomputes.
 - **A weight sync that raises naming `HALO_WEIGHT_SYNC_CHUNK_MB`:** set it above the
   held size the message states, as Step-3.7 Flash needs under `fp32_non_ep_params`
   (`1536`).

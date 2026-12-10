@@ -3,13 +3,25 @@ and Inkling-2-Mini, whose MoE block is a copy of Inkling 2's."""
 
 from __future__ import annotations
 
+import functools
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from halo.distributed.expert_parallel.moe_layer.frozen_banks import EPFrozenBankMixin
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
+from halo.models.families.inkling2 import compiled_forward, runs_compiled
 from halo.models.moe.family_specs import INKLING2, INKLING2_LOOP
+
+
+def _softcapped_swiglu(act_fn: nn.Module, gate: torch.Tensor, up: torch.Tensor) -> torch.Tensor:
+    """The family's ``SoftcappedSwiGLU``, compiled where the decoder layers are: its fp32 softcaps, sigmoid and product
+    fuse into one kernel each way, where eager runs a dozen and keeps their fp32 intermediates for the backward."""
+    forward = type(act_fn).forward
+    if runs_compiled(gate):
+        forward = compiled_forward(forward)
+    return forward(act_fn, gate, up)
 
 
 class EPInkling2MoELayer(EPFrozenBankMixin, EPGroupLimitedMoELayerBase):
@@ -24,6 +36,12 @@ class EPInkling2MoELayer(EPFrozenBankMixin, EPGroupLimitedMoELayerBase):
     # The router has no group limiting and always renormalizes; ``routed_scaling_factor`` stays required.
     _OPTIONAL_ROUTING_KNOBS = ("n_group", "num_group", "topk_group", "norm_topk_prob")
 
+    @torch.compiler.disable
+    def forward(self, hidden_states: torch.Tensor, **kwargs) -> torch.Tensor:
+        """Eager inside a compiled decoder layer (``halo.models.families.inkling2.compiled_forward``): the routing
+        sort, permutes, grouped GEMMs and DeepEP dispatch are kernels and host logic of their own."""
+        return super().forward(hidden_states, **kwargs)
+
     def _router_logits(self, flat: torch.Tensor) -> torch.Tensor:
         """In fp32, as the upstream router; the weight is upcast too, since a loader may have cast it to the run
         dtype."""
@@ -31,10 +49,10 @@ class EPInkling2MoELayer(EPFrozenBankMixin, EPGroupLimitedMoELayerBase):
             return F.linear(self._router_input(flat).float(), self.gate.weight.float())
 
     def _adopt_expert_compute(self, original_layer: nn.Module, experts: nn.Module) -> None:
-        """``Inkling2SoftcappedSwiGLU(gate, up)`` is the whole combine. The latch takes the bound ``forward``: assigning
-        the module would register it as a submodule and leave the class-level ``None`` latch in place."""
+        """``Inkling2SoftcappedSwiGLU(gate, up)`` is the whole combine. The latch takes the module through a partial:
+        assigning the module would register it as a submodule and leave the class-level ``None`` latch in place."""
         self.act_fn = experts.act_fn
-        self._fused_glu_mul = experts.act_fn.forward
+        self._fused_glu_mul = functools.partial(_softcapped_swiglu, experts.act_fn)
 
 
 class EPInkling2LoopMoELayer(EPInkling2MoELayer):
