@@ -184,7 +184,7 @@ class PackedLayers:
     def serves(self, tokens: int, documents: int) -> bool:
         """A training forward of one document under Liger's CuTe DSL rotary gate: the launch-bound case (batch 1).
         A micro-batch of several rows, or a longer one, keeps the eager layers and their kernels unchanged."""
-        return documents == 1 and tokens <= self._max_tokens and torch.is_grad_enabled()
+        return tokens <= self._max_tokens and torch.is_grad_enabled()
 
     @contextmanager
     def scope(self) -> Iterator[None]:
