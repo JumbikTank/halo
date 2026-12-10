@@ -57,7 +57,7 @@ run:
   config: "scripts/benchmarks/reference/configs/inkling2-mini-sft-lora-1gpu.yaml"
   gpus: 1
   hardware: "H200"
-  minutes: 3        # how long the command takes on that hardware
+  minutes: 8        # how long the command takes on that hardware: 20.2 GB model download, data build, cold launch (173 s)
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)

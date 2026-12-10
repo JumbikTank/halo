@@ -36,7 +36,7 @@ Second optimization, unchanged from the previous entry: with `HALO_BULK_GIGATOKE
 python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 4096x1
 ```
 
-One H200, about 3 minutes; no environment variable (the levers are on by default on CUDA). The tokenization row: `HALO_BULK_GIGATOKEN_BAKE=1 python scripts/benchmarks/reference/compare.py measure inkling2-small-tokenization-cpu16`, 16 CPUs, about 2 minutes.
+One H200, about 8 minutes from empty caches (the 20.2 GB model download, the data build and a cold first launch of about 3 minutes); no environment variable (the levers are on by default on CUDA). The tokenization row: `HALO_BULK_GIGATOKEN_BAKE=1 python scripts/benchmarks/reference/compare.py measure inkling2-small-tokenization-cpu16`, 16 CPUs, about 2 minutes.
 
 ## What it builds on
 
