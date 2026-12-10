@@ -15,13 +15,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from datasets import Dataset
+from datasets import Dataset, load_from_disk
 from datasets.table import InMemoryTable
 from tokenizers import Tokenizer
 from tokenizers.decoders import ByteLevel as ByteLevelDecoder
 from tokenizers.models import BPE
 from tokenizers.pre_tokenizers import ByteLevel
-from transformers import AutoTokenizer, PreTrainedTokenizerFast
+from transformers import AutoTokenizer, GraniteConfig, PreTrainedTokenizerFast
 from trl.data_utils import _pack_bfd
 
 from halo.data.preprocessed import bulk_text_bake, preparation, prepare_dataset_tool, tokenization
@@ -34,6 +34,7 @@ from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.preprocessed.prepare_dataset_tool import PrepareDatasetArguments, load_input_dataset
 from halo.data.preprocessed.tokenization import tokenize_dataset
+from halo.data.sources import loading as loading_module
 from halo.data.sources import parquet_pages
 from halo.data.sources.loading import reload_in_memory_parquet
 from tests.common.models import NEMOTRON_3_5_LIGHTNING, QWEN3_0_6B
@@ -478,6 +479,42 @@ def test_the_input_read_builds_a_loading_tokenizers_encoder(monkeypatch: pytest.
     assert loading.file_encoder() is built and loading._tokenizer is None
     expected = tokenize_dataset(dataset, AutoTokenizer.from_pretrained(directory), config)
     assert rows.to_dict() == expected.to_dict()
+
+
+def test_prepare_datasets_bake_builds_the_bulk_encoder_while_it_decodes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """``prepare_dataset.py``'s own bake (``run_dataset_preparation``) builds its tokenizer's bulk encoder during the
+    input read, as the reference kit's call order does, and bakes with that one build."""
+    monkeypatch.setattr(parquet_pages, "_WINDOWED_CHUNK_BYTES", 1)
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    directory = _tokenizer_directory(tokenizer, tmp_path / "tokenizer")
+    GraniteConfig(
+        vocab_size=len(tokenizer), hidden_size=8, intermediate_size=8, num_hidden_layers=1, num_attention_heads=1
+    ).save_pretrained(directory)
+    path = tmp_path / "sample.parquet"
+    pq.write_table(pa.table({"text": _corpus(2000)}), path, data_page_size=8_000, write_batch_size=100)
+    reading, builds = [False], []
+    real_read, real_build = loading_module.read_table_parallel, bulk_text_bake.build_bulk_encoder
+
+    def read(*args):
+        reading[0] = True
+        try:
+            return real_read(*args)
+        finally:
+            reading[0] = False
+
+    def build(tok):
+        builds.append(reading[0])
+        return real_build(tok)
+
+    monkeypatch.setattr(loading_module, "read_table_parallel", read)
+    monkeypatch.setattr(bulk_text_bake, "build_bulk_encoder", build)
+    args = PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out"))
+    config = PreprocessingConfig(model_name_or_path=str(directory), mode="text", max_length=64, pack_sequences=True)
+    prepare_dataset_tool.run_dataset_preparation(args, config)
+    assert builds == [True]
+    assert load_from_disk(str(tmp_path / "out"))["train"].num_rows > 0
 
 
 def test_load_tokenizer_starts_loading_a_bulk_bakes_tokenizer(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:

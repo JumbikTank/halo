@@ -5,6 +5,7 @@ a refused split, or any split without the variable, takes the per-row path uncha
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import logging
@@ -13,6 +14,7 @@ import pickle
 import subprocess
 import sys
 import threading
+import weakref
 from bisect import bisect_left, insort
 from collections import deque
 from collections.abc import Callable
@@ -88,6 +90,8 @@ _UNASSIGNED = r"[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{C}]"
 # A list column's chunk holds at most this many values, so its int32 offsets cannot overflow.
 _MAX_CHUNK_VALUES = (1 << 31) - 1
 # glibc's mallopt M_TRIM_THRESHOLD and M_TOP_PAD: (option, padded, glibc's default).
+# Encoders bulk_encoder_build built ahead of bulk_text_path, each kept for its tokenizer.
+_built_encoders: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
 _GLIBC_HEAP = ((-1, 1 << 30, 128 << 10), (-2, 256 << 20, 0))
 _PADDED_HEAP_ENV = {"MALLOC_TRIM_THRESHOLD_": str(1 << 30), "MALLOC_TOP_PAD_": str(256 << 20)}
 
@@ -326,7 +330,8 @@ def bulk_text_path(dataset: Dataset, tokenizer: Any, config: PreprocessingConfig
     refusal = bulk_text_refusal(dataset, tokenizer, config)
     if refusal is None:
         try:
-            return build_bulk_encoder(tokenizer)
+            built = _built_encoders.pop(tokenizer, None)
+            return built if built is not None else build_bulk_encoder(tokenizer)
         except RuntimeError as error:  # e.g. "Byte remapping failed": a byte-level vocab missing a single-byte token
             refusal = f"gigatoken cannot load the tokenizer ({error})"
     if bulk_bake_requested():
@@ -334,6 +339,23 @@ def bulk_text_path(dataset: Dataset, tokenizer: Any, config: PreprocessingConfig
     else:
         logger.debug(f"Tokenizing the {split_name} split row by row: {refusal}")
     return None
+
+
+def bulk_encoder_build(tokenizer: Any) -> Callable[[], object] | None:
+    """The call that builds ``tokenizer``'s bulk encoder ahead of :func:`bulk_text_path`, for the input read to make as
+    it decodes (gigatoken's build holds the GIL, pyarrow's decode does not): a :class:`LoadingTokenizer`'s
+    :meth:`~LoadingTokenizer.file_encoder`, else :func:`build_bulk_encoder`'s, kept for ``bulk_text_path``. None for a
+    tokenizer the bulk path refuses."""
+    if isinstance(tokenizer, LoadingTokenizer):
+        return tokenizer.file_encoder
+    if gigatoken is None or _tokenizer_refusal(tokenizer) is not None:
+        return None
+
+    def build() -> None:
+        with contextlib.suppress(RuntimeError):  # gigatoken refuses it, and bulk_text_path will say so
+            _built_encoders[tokenizer] = build_bulk_encoder(tokenizer)
+
+    return build
 
 
 def _warn_row_by_row(split_name: str, refusal: str) -> None:
