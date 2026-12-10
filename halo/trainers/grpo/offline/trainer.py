@@ -551,7 +551,7 @@ class OfflineGRPOTrainer(
                     packed = self._packed_layers
                     with (
                         self._policy_forward_scope(model, tokens),
-                        packed.scope() if packed is not None and packed.serves(tokens, len(spans)) else nullcontext(),
+                        packed.scope() if packed is not None and packed.serves(tokens) else nullcontext(),
                     ):
                         return padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep)
             # +1 because the last logit (next-token pred) is excluded below.

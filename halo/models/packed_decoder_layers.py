@@ -181,9 +181,10 @@ class PackedLayers:
             out = layer(hidden, cos, sin, cu_seq_lens, max(documents), *weights)
             torch.autograd.grad(out.sum(), hidden)
 
-    def serves(self, tokens: int, documents: int) -> bool:
-        """A training forward of one document under Liger's CuTe DSL rotary gate: the launch-bound case (batch 1).
-        A micro-batch of several rows, or a longer one, keeps the eager layers and their kernels unchanged."""
+    def serves(self, tokens: int) -> bool:
+        """A training forward whose rotary liger-kernel runs through Triton (under its CuTe DSL gate): every step of a
+        launch-bound batch 1 and the shorter steps of a larger batch. A longer forward keeps the eager layers and their
+        kernels unchanged, CuTe rotary included."""
         return tokens <= self._max_tokens and torch.is_grad_enabled()
 
     @contextmanager
