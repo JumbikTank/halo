@@ -61,6 +61,9 @@ _CHECKED_DOCUMENTS = 16
 _CHECKED_DOCUMENT_MAX_BYTES = 1 << 15
 # The longest kept document up to this size is checked too, so a long document is never left out of the check.
 _LONGEST_CHECKED_DOCUMENT_BYTES = 1 << 18
+# How long the bake waits for its forked process's report (about a second on the reference rows) before it kills the
+# process and loads the tokenizer itself: a fork taken while another thread held a lock may never report.
+_REPORT_TIMEOUT_SECONDS = 120
 # A code point RE2's Unicode tables (pyarrow's) leave unassigned, as they do every letter and mark of Unicode 16 and
 # 17, which gigatoken 0.9.0 and tokenizers 0.23.1 can split apart: every kept document holding one is checked too.
 _UNASSIGNED = r"[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{C}]"
@@ -176,10 +179,15 @@ class LoadingTokenizer:
             threading.Thread(target=self._pipe.send, args=(documents,), daemon=True).start()
 
     def report(self, documents: list[str]) -> dict:
-        """The forked process's report (:func:`_report_tokenizer`) once it has ``documents`` (:meth:`send`)."""
+        """The forked process's report (:func:`_report_tokenizer`) once it has ``documents`` (:meth:`send`); an
+        ``error`` when the process died or sent nothing within :data:`_REPORT_TIMEOUT_SECONDS`."""
         self.send(documents)
         try:
-            report = self._pipe.recv()
+            if self._pipe.poll(_REPORT_TIMEOUT_SECONDS):
+                report = self._pipe.recv()
+            else:
+                report = {"error": f"no report in {_REPORT_TIMEOUT_SECONDS} s"}
+                self._process.kill()
         except (EOFError, OSError) as error:  # the process died: the tokenizer is loaded here instead
             report = {"error": repr(error)}
         self._process.join()

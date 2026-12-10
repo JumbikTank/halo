@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -420,6 +421,30 @@ def test_a_loaded_tokenizer_unlike_its_file_never_keeps_the_file_encoders_ids(
     assert len(fallback) == (loaded == "split_special_tokens"), fallback
     _per_row(monkeypatch)
     assert rows.to_dict() == tokenize_dataset(dataset, live, config).to_dict()
+
+
+def test_a_forked_load_that_never_reports_is_killed_and_the_tokenizer_loads_here(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A fork taken while another thread held a lock may hang: past the timeout the bake kills its process, loads the
+    tokenizer itself and gives the per-row map's rows."""
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    tokenizer.save_pretrained(tmp_path)
+    parent = os.getpid()
+
+    def load():
+        if os.getpid() != parent:
+            time.sleep(3600)
+        return AutoTokenizer.from_pretrained(tmp_path)
+
+    monkeypatch.setattr(bulk_text_bake, "_REPORT_TIMEOUT_SECONDS", 1)
+    config = _config(QWEN3_0_6B)
+    dataset = Dataset.from_dict({"text": _corpus(50)})
+    loading = bulk_text_bake.LoadingTokenizer(load, str(tmp_path / "tokenizer.json"))
+    rows = tokenize_dataset(dataset, loading, config)
+    assert not loading._process.is_alive()
+    _per_row(monkeypatch)
+    assert rows.to_dict() == tokenize_dataset(dataset, tokenizer, config).to_dict()
 
 
 def test_load_tokenizer_starts_loading_a_bulk_bakes_tokenizer(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
