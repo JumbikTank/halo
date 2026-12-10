@@ -6,60 +6,51 @@ update this file in the same commit as the manifest, and state no number here th
 ## Track
 
 - Track: opt-inkling
-- Model: thinkingmachines/Inkling-2-Small
-- Category (optimization tracks): tokenization
-- Reference row (optimization tracks): inkling2-small-tokenization-cpu16
+- Model: thinkingmachines/Inkling-2-Mini (main row); thinkingmachines/Inkling-2-Small (second optimization)
+- Category (optimization tracks): sft-step-time
+- Reference row (optimization tracks): inkling2-mini-sft-lora-1gpu
 - Best-use tracks: modal, lovable
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/inkling-bulk-bake
 
 ## What changed and why
 
-The stock raw-text bake tokenizes one document per call in 16 map workers, rebuilds the tokenizer in each, writes Python lists of ids through Arrow, runs a second pass to filter the rejected rows and, for a packed bake, packs each block of rows with TRL's BFD in the workers. With `HALO_BULK_GIGATOKEN_BAKE=1`, `halo/data/preprocessed/bulk_text_bake.py` replaces that with one in-process path; the tokenization row times `load_input_dataset` and `tokenize_dataset` directly, so it exercises the tokenizer check, the sample read, the one-call encode and the numpy close, and neither the pack nor the write:
+The base runs Inkling-2-Mini's decoder layers eager, their fp32 glue (norms, gates, short convolutions, residual reads) as many small kernels, over 48 layer calls a forward (24 layers, layers 6 to 17 looped three times); it calls FlexAttention once per batch row and recomputes every layer in backward under reentrant checkpointing. On CUDA, by default:
 
-- **tokenizer.json checked in a tokenizers-only child while gigatoken encodes.** `load_tokenizer` starts a child process (`python tokenizer_file_check.py`, importing the tokenizers library alone) that loads the model's tokenizer.json and encodes the spot check, and reads the directory's tokenizer_config.json, special_tokens_map.json and config.json to confirm transformers would load the tokenizer as that file alone. Meanwhile the parent builds gigatoken 0.9.0's encoder from the same file and encodes the whole split in one call on its thread pool. The parent's ids stand only when the file checks pass and gigatoken matches the child's ids on every probe; a file check that refuses, or no report within 120 s, loads the tokenizer through transformers as before, and a spot-check difference takes the per-row path. No transformers load is left in the clock on this row.
-- **glibc heap padding.** Until the report, the parent's glibc heap grows 256 MiB at a time and is trimmed only past 1 GiB free (Linux, glibc only), and the child gets the same through glibc's environment variables, so gigatoken's and tokenizers' many grow-and-free cycles stop faulting pages in again.
-- **Parquet read in page windows.** The local sample's large string column is cut into windows of whole pages, each decoded by pyarrow's own reader, on 16 threads; a layout it does not recognize is read by `pq.read_table`. No `datasets` cache is written.
-- **One buffer, closed in numpy.** The text column's chunks are joined in parallel into one buffer, without cast, combine or fill-null copies; rows the stock filter drops (None or empty text) are dropped, EOS is appended and unpacked rows are cut in numpy, at the stock writer's widths (int32 ids, int8 mask).
-- `bfd` packing is an exact replica of TRL's `_pack_bfd(on_seq_length_overflow="truncate")` over the same row blocks, formed after the filter, then one gather; Halo's own writer and metadata stamp the artifact.
+- **Compiled decoder layers.** Each decoder layer class's own forward runs under `torch.compile` (Inductor, deterministic mode, for that compile alone), one cache per class; the attention kernel and the routed experts run eager between the graphs. The short convolution traces as shifted products, the block and message residual reads become fused reductions, and the softcapped SwiGLU of the experts compiles on its own. `HALO_INKLING2_COMPILED_LAYERS=0` keeps the eager layers.
+- **One FlexAttention call per batch.** Rows whose documents, window and padding match share one block mask and run in one kernel call.
+- **FA3 for the far keys.** The relative bias reaches only 1,024 keys back. On Hopper, a full-attention layer whose rows are each one unpadded document of at least 2,048 tokens runs FlexAttention over the band with the bias and FlashAttention 3 over the keys further back, merged with the sink by log-sum-exp; the gradient is exact. `HALO_INKLING2_FAR_SPLIT=0` keeps one kernel call.
+- **Trailing recompute budget.** In a single-process run, the last checkpointed layers run unchecked while their activations fit, priced from the steps' own measured peaks under 90% of device memory, scaled by the step's allocated-to-reserved ratio; the tail is fixed after the warm-up steps. `HALO_INKLING2_RECOMPUTE_BUDGET=0` turns it off.
 
-The spot check covers the backend probes, every added token in context, 16 of the split's documents, the longest one up to a size bound and every document holding a code point RE2's Unicode tables leave unassigned (Unicode 16/17 letters and marks, where gigatoken and tokenizers can disagree). A gate keeps the stock per-row path, with a WARNING, for configurations the bulk path does not replicate, for a tokenizer gigatoken cannot load and for any spot-check difference; without the variable nothing changes.
+Every step trains the same rows and tokens with the same objective. Compiled numerics differ from eager by bf16 rounding; skipping recompute runs the same kernels on the same values.
 
 ## Result
 
-On the inkling2-small-tokenization-cpu16 row, on a Modal CPU-only container (no GPU) with 16 pinned CPUs, commit fab3a9e3 raised the rate from 4,392,927.5 to 110,511,156.8 text-tokens/s, a gain of 25.157× (+2415.66%), outside noise. The run used 3 interleaved repeats per side and one discarded warm-up launch per side. The kit's checks (inputs, batch_digests, cold_launches, whole_launch) passed on every repeat: every output row's ids match the base bit for bit. Earlier runs (5c71cf47, 7458e9cd, a4409927, 7346da59) and the a4409927 sweep over all 16 CPU rows are listed in the manifest's `notes`, each with its own directory.
+On inkling2-mini-sft-lora-1gpu, on one H200 (Hugging Face Jobs), commit d915ba7f raised the rate from 2,465.6 to 4,767.9 tokens/s/GPU, a gain of 1.934× (+93.4%), the geometric mean over the 9 points both sides fit, 3 interleaved repeats per side. The kit's checks (finite_loss, batch_digests, order, data, step1_loss, loss_band, loss_mean) passed on every repeat. Per-point speedups and peaks are in the manifest's `result` block and the writeup.
+
+Second optimization, unchanged from the previous entry: with `HALO_BULK_GIGATOKEN_BAKE=1`, the raw-text tokenize stage runs as one gigatoken call over tokenizer.json, checked in a tokenizers-only child; on inkling2-small-tokenization-cpu16 commit fab3a9e3 measured 4,392,927.5 → 110,511,156.8 text-tokens/s, 25.157×, with identical ids. Its own manifest fields and runs are in `notes`.
 
 ## How to reproduce
 
 ```bash
-HALO_BULK_GIGATOKEN_BAKE=1 python scripts/benchmarks/reference/compare.py measure inkling2-small-tokenization-cpu16
+python scripts/benchmarks/reference/compare.py measure inkling2-mini-sft-lora-1gpu --point 4096x1
 ```
 
-CPU-only work on 16 pinned CPUs; about 2 minutes from an empty scratch root and HF cache, the tokenizer download and sample build included.
+One H200, about 3 minutes; no environment variable (the levers are on by default on CUDA). The tokenization row: `HALO_BULK_GIGATOKEN_BAKE=1 python scripts/benchmarks/reference/compare.py measure inkling2-small-tokenization-cpu16`, 16 CPUs, about 2 minutes.
 
 ## What it builds on
 
-gigatoken 0.9.0 ([PyPI](https://pypi.org/project/gigatoken/0.9.0/)), the stock wheel in the Halo image, as the encoder library; Halo already ships it as an optional per-row tokenizer backend, and this entry uses it in one in-process bulk call. [TRL](https://github.com/huggingface/trl)'s `_pack_bfd(on_seq_length_overflow="truncate")`, whose behaviour the in-memory BFD replicates and is tested against. Halo's own writer, metadata stamp and rejected-row report.
-
-Before designing this entry we studied josepha-mayo's gigatoken-based entries: their Qwen CPU16 data-processing entry and their Nemotron tokenization entry (https://github.com/josepha-mayo/halo/tree/34453943efa569e93cf8ce6976416f4ea20654c4), which runs a patched gigatoken build through its own Rust loader. No code from them is used: this entry calls the stock gigatoken 0.9.0 wheel once, in process, inside Halo's data path, and packs with an exact TRL-style BFD.
-
-@mevlanayalcin's opt-hf branch (https://github.com/mevlanayalcin/halo/tree/8d9febc00e0fc1798d6b15c61e45b313fecd8e46, listed in `builds_on`) is earlier work on the same idea: its commit 8bd75c0b passes Arrow text to gigatoken's `encode_batch`, packs with an exact BFD in C and reads the Parquet file directly. Our lead read that branch's writeup and manifest the day before this entry was designed; our logs show no session opening its tokenization code (`fast_prep_engine.py`, 8bd75c0b) before Dec 9.
-
-Code our research read before this bake was designed, sharing a lever with it, is credited in `builds_on`: raunak2007 (https://github.com/raunak2007/halo/tree/a98ce7c5c17ede100020d86964801bfd024fe7b6, one gigatoken call over the text column), avikj (https://github.com/avikj/halo/tree/cc8934b39771a4d5095f3df9e92d07058b4e6625, in-memory Parquet read) and alexgaoth (https://github.com/alexgaoth/halo/tree/77e4a6098a5ed917f7e7daf1c34974304d770ff7, one pass over Arrow text buffers).
-
-The commits after a4409927 take ideas from public entries we read (credited in `builds_on`; our implementations differ and no code is copied): decoding a parquet column in parallel page windows and padding glibc's heap from raunak2007 (https://github.com/raunak2007/halo/tree/46537510e46c3ef8de9d91098baf2bae9de67562), page-batch decode from josepha-mayo (https://github.com/josepha-mayo/halo/tree/a99625b58a880958546e7bdaa6f3d3b37d337160), skipping the transformers tokenizer load inside the clock from himanshu748 (https://github.com/himanshu748/halo/tree/5b82ffeb0a16b0bbebfa0771a4f4ca9362135e7d; we first replaced it with a forked transformers check, and fab3a9e3 now skips that load behind file checks), and the finding that gigatoken and tokenizers can disagree on Unicode 16/17 code points from shiran-yu (https://github.com/shiran-yu/halo/tree/69c394c66d1b34dadc95f5809af872f427cc8206).
-
-fab3a9e3's file checks follow himanshu748's validation of a tokenizer directory before trusting tokenizer.json alone (https://github.com/himanshu748/halo/tree/527c897a87a7cfdc9775452a8e4f2d2d1cff8217, in `builds_on`): refusing an added_tokens.json or tokenizer.model, an `auto_map`, a model type transformers maps to its own class, tokenizer_config.json keys outside a fixed list, and named special tokens tokenizer.json lacks. Our implementation is our own, runs the spot check in a tokenizers-only child, and keeps the stock gigatoken wheel.
+PyTorch (`torch.compile`, Inductor, FlexAttention), FlashAttention 3's forward and backward ops, transformers' Inkling 2 model code. The far split follows @Rooster-Cogburn77's opt-inkling entry (local FlexAttention plus far FA3, merged by log-sum-exp); our implementation is our own. Batched FlexAttention and un-checkpointing in free memory appear first in @Pranav-Karra-3301, @Microck, @Rooster-Cogburn77, @newjordan, @mevlanayalcin and @Droptops' entries (in `builds_on`). Our scout read their diffs on Dec 10; the agents that wrote this code read only the scout's survey, not their code. The bake's credits are unchanged (gigatoken 0.9.0, TRL's BFD, and the entries listed in `builds_on`).
 
 ## Limits
 
-- Opt-in: without `HALO_BULK_GIGATOKEN_BAKE=1` every bake takes the stock per-row path.
-- The bulk path runs only for configurations it replicates (raw-text, unpacked or bfd, one rank, a byte-level or byte-fallback BPE tokenizer gigatoken 0.9.0 loads, a split under 4 GiB, among others); anything else, and any spot-check difference, falls back to the stock path with a WARNING.
-- Trust model: with a local tokenizer.json, the bulk ids rest on file checks that transformers would load the tokenizer as that file alone and on a spot check against the tokenizers library's encode, not on a transformers load. Any file check that refuses, or no report within 120 s, loads the tokenizer through transformers as before. The checks' fixed list of tokenizer_config.json keys could go stale with a later transformers.
-- glibc's heap padding changes allocator settings for the process (Linux with glibc only).
-- Exactness is shown on the pinned 100,000 rows for the Inkling 2 and Nemotron 3.5 tokenizers and by tests, and the kit's batch_digests matched the base on every repeat; documents outside the per-run spot check are not compared.
+- The compiled layers and the far split run on CUDA only; the far split needs Hopper with FA3, rows of one unpadded document each and at least 2,048 tokens. The recompute budget runs only in a single-process run and keys its tail on the exact token count; a new length starts fully checkpointed.
+- The head compiles in its first step (about 3 to 4 minutes cold on H200, about 1 minute from Inductor's cache); the kit's warm-up launch pays it.
+- The step-1 loss differs from the base by a fixed amount (+0.335% at 1k b1 in our probe); from step 2 the head's losses vary slightly between launches, within the kit's bands.
+- The head keeps activations instead of recomputing them, so its peak memory at batch 1 is higher than the base's (1k b1 53.6/69.3; 2k b1 58.0/89.3; 4k b1 66.7/114.5; 8k b1 84.2/112.5 GiB; at 16k b1 and the largest batches the head peaks lower).
+- 32k points: neither the base nor the head fits on H200; they are not counted.
 
-The full list, with each condition and fallback, is the manifest's `limitations`.
+The full list is the manifest's `limitations`.
 
 ## Acknowledgment
 

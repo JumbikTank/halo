@@ -1,0 +1,560 @@
+[halo-kit] d915ba7f46d1 over 4a6c0a604202; ports 32768	60999; CPUs 224
+GPU 0: NVIDIA H200 (UUID: GPU-a0e3a6e9-695a-3f8a-4bad-477e0bb7a2c9)
+[halo-kit] model thinkingmachines/Inkling-2-Mini fcd43a4241eb
+
+Downloading bytes:           |  0.00B            [A
+Reconstructing (incomplete total...): |          |  0.00B /  0.00B            [A
+Fetching 15 files:   0%|          | 0/15 [00:00<?, ?it/s][A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 19.5GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 19.5GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 19.5GB            [A
+Reconstructing (incomplete total...):   0%|          |  0.00B / 19.5GB            [A
+Reconstructing (incomplete total...):   0%|          | 1.57kB / 19.5GB            [A
+Reconstructing (incomplete total...):   0%|          | 65.9kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          | 66.0kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          | 66.0kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          | 66.0kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          |  137kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          |  137kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          |  137kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          |  246kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          |  246kB / 20.2GB            [A
+Reconstructing (incomplete total...):   0%|          |  247kB / 20.2GB            [A
+Downloading bytes: ▎         |  533MB,   ???B/s  [A
+Reconstructing (incomplete total...):   3%|▎         |  666MB / 20.2GB,   ???B/s  [A
+Fetching 15 files:  93%|█████████▎| 14/15 [00:01<00:00,  8.52it/s][A
+Downloading bytes: ▉         | 1.95GB,  525MB/s  [A
+Reconstructing (incomplete total...):   8%|▊         | 1.68GB / 20.2GB,  432MB/s  [A
+Downloading bytes: █▉        | 3.84GB,  996MB/s  [A
+Downloading bytes: ██▉       | 6.04GB, 1.39GB/s  [A
+Reconstructing (incomplete total...):  25%|██▌       | 5.08GB / 20.2GB,  559MB/s  [A
+Downloading bytes: ████▎     | 8.64GB, 1.68GB/s  [A
+Reconstructing (incomplete total...):  38%|███▊      | 7.63GB / 20.2GB, 1.48GB/s  [A
+Downloading bytes: █████▋    | 11.5GB, 1.97GB/s  [A
+Reconstructing (incomplete total...):  54%|█████▍    | 10.9GB / 20.2GB, 1.80GB/s  [A
+Downloading bytes: ███████▏  | 14.4GB, 2.23GB/s  [A
+Downloading bytes: ████████▋ | 17.6GB, 2.44GB/s  [A
+Reconstructing (incomplete total...):  69%|██████▉   | 13.9GB / 20.2GB, 2.17GB/s  [A
+Reconstructing (incomplete total...):  85%|████████▍ | 17.2GB / 20.2GB, 1.23GB/s  [A
+Reconstructing (incomplete total...): 100%|██████████| 20.2GB / 20.2GB, 1.57GB/s  [AFetching 15 files: 100%|██████████| 15/15 [00:15<00:00,  1.02s/it]
+
+Downloading bytes: ██████████| 19.4GB, 2.65GB/s  [A
+Download complete: ██████████| 19.4GB, 2.65GB/s  [A
+Reconstruction complete: 100%|██████████| 20.2GB / 20.2GB, 1.85GB/s               [ADownload complete: ██████████| 19.4GB, 2.65GB/s  
+Reconstruction complete: 100%|██████████| 20.2GB / 20.2GB, 1.85GB/s  
+[halo-kit] python scripts/benchmarks/reference/compare.py run inkling2-mini-sft-lora-1gpu --base 4a6c0a60420262c1da8de11b32277a0d1bc1581b --repeats 3 --points 1024x1,1024xmax,2048x1,2048xmax,4096x1 --root /tmp/halo-kit/root --out /tmp/halo-kit/result --timeout 1800
+[compare] scratch root /tmp/halo-kit/root (from --root)
+[compare] inkling2-mini-sft-lora-1gpu: 30 measured launches, up to 12 largest-batch probes and 2 discarded warm-up launches, each a model load and 25 steps. A launch an earlier run of the same base, head and kit finished is read back.
+/usr/local/lib/python3.12/dist-packages/fla/utils/hardware.py:62: UserWarning: Triton is not supported on current platform, roll back to CPU.
+  _cpu_device_warning()
+12/10/2026 12:42:01 - WARNING - bitsandbytes.backends.cpu.ops - Failed to load CPU gemm_4bit_forward from kernels-community: No module named 'kernels'. Please make sure you already `pip install kernels` and the kernels >= 0.11.1
+
+Downloading bytes:           |  0.00B            [A
+Reconstructing (incomplete total...): |          |  0.00B /  0.00B            [A
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s][AFetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 2511.41it/s]
+
+Download complete:           |  0.00B            [A
+Reconstruction complete: |          |  0.00B /  0.00B                         [A[INFO|configuration_utils.py:1035] 2026-12-10 12:42:01,954 >> loading configuration file /tmp/halo-kit/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9/config.json
+[INFO|configuration_utils.py:1109] 2026-12-10 12:42:01,959 >> Model config Inkling2LoopConfig {
+  "architectures": [
+    "Inkling2LoopForConditionalGeneration"
+  ],
+  "dtype": "bfloat16",
+  "eos_token_id": 200006,
+  "image_token_id": 200054,
+  "model_type": "inkling2_loop",
+  "mtp_config": {
+    "block_size": 8,
+    "head_dim": 128,
+    "hidden_size": 2304,
+    "intermediate_size": 9216,
+    "local_layer_ids": [
+      0,
+      2
+    ],
+    "markov_head_type": "rnn_hidden",
+    "markov_rank": 256,
+    "max_position_embeddings": 1048576,
+    "num_attention_heads": 24,
+    "num_hidden_layers": 3,
+    "num_key_value_heads": 8,
+    "o_bias": false,
+    "q_bias": false,
+    "rms_norm_eps": 1e-06,
+    "rope_theta": 1000000.0,
+    "sliding_window_size": 1024,
+    "target_layer_ids": [
+      5,
+      23,
+      41,
+      48
+    ],
+    "torch_dtype": "bfloat16"
+  },
+  "quantization_config": {
+    "quant_algo": "NVFP4",
+    "quant_method": "modelopt"
+  },
+  "text_config": {
+    "attention_dropout": 0.0,
+    "attn_res_normalize_values": true,
+    "bos_token_id": null,
+    "conv_kernel_size": 4,
+    "d_rel": 16,
+    "dtype": "bfloat16",
+    "eos_token_id": 200006,
+    "final_logit_softcapping": 30.0,
+    "head_dim": 128,
+    "hidden_act": "silu",
+    "hidden_size": 2304,
+    "initializer_range": 0.02,
+    "layer_types": [
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid"
+    ],
+    "local_layer_ids": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      6,
+      7,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      19,
+      20,
+      21,
+      22
+    ],
+    "log_scaling_alpha": 0.1,
+    "log_scaling_n_floor": 8192,
+    "loop_config": {
+      "core_end": 18,
+      "core_start": 6,
+      "gate_rank": 64,
+      "is_varloop": false,
+      "num_passes": 3
+    },
+    "loop_gate_rank": 64,
+    "loop_layer_index_end": 18,
+    "loop_layer_index_start": 6,
+    "loop_num_passes": 3,
+    "max_position_embeddings": 1048576,
+    "mlp_gate_softcap": 4.0,
+    "mlp_up_softcap": 25.0,
+    "model_type": "inkling2_loop_text",
+    "moe_intermediate_size": 1152,
+    "n_layers_per_attn_res_block": 6,
+    "n_routed_experts": 128,
+    "n_shared_experts": 0,
+    "num_attention_heads": 24,
+    "num_experts_per_tok": 8,
+    "num_hidden_layers": 24,
+    "num_key_value_heads": 8,
+    "o_bias": false,
+    "pad_token_id": null,
+    "q_bias": false,
+    "qk_l2_clip_threshold": 22.627416997969522,
+    "rel_extent": 1024,
+    "rel_l2_clip_threshold": 8.0,
+    "rms_norm_eps": 1e-06,
+    "route_scale": 8.0,
+    "scoring_func": "sigmoid",
+    "sliding_window_size": 1024,
+    "swa_head_dim": 128,
+    "swa_num_attention_heads": 24,
+    "swa_num_key_value_heads": 8,
+    "unpadded_vocab_size": 200058,
+    "use_cache": true,
+    "use_gate_bias": true,
+    "use_value_norm_no_gamma": true,
+    "vocab_size": 201024
+  },
+  "transformers_version": "5.24.1",
+  "vision_config": {
+    "attention_dropout": 0.0,
+    "hidden_act": "gelu",
+    "hidden_size": 1024,
+    "initializer_range": 0.02,
+    "intermediate_size": 4096,
+    "layer_norm_eps": 1e-05,
+    "layer_scale_init_value": 0.1,
+    "mlp_ratio": 4.0,
+    "model_type": "inkling2_vision",
+    "num_attention_heads": 16,
+    "num_channels": 3,
+    "num_hidden_layers": 23,
+    "patch_size": 20,
+    "posemb_grid_size": 32,
+    "projection_hidden_dim": 4096,
+    "projector_bias": false,
+    "rope_parameters": {
+      "rope_theta": 10000.0,
+      "rope_type": "axial"
+    },
+    "spatial_merge_size": 2,
+    "temporal_patch_size": 2,
+    "text_hidden_size": 2304
+  }
+}
+
+Download complete:           |  0.00B            
+Reconstruction complete: |          |  0.00B /  0.00B            
+
+README.md:   0%|          | 0.00/3.90k [00:00<?, ?B/s][AREADME.md: 100%|██████████| 3.90k/3.90k [00:00<00:00, 14.1MB/s]
+
+data/train_sft-00000-of-00003-a3ecf92756(…): reconstructing file:   0%|          |  0.00B /  244MB            [Adata/train_sft-00000-of-00003-a3ecf92756(…): downloading bytes:           |  0.00B            data/train_sft-00000-of-00003-a3ecf92756(…): downloading bytes: ████████  |  197MB, 15.4MB/s  
+data/train_sft-00000-of-00003-a3ecf92756(…): reconstructing file: 100%|██████████|  244MB /  244MB            [Adata/train_sft-00000-of-00003-a3ecf92756(…): downloading bytes: ██████████|  244MB, 23.1MB/s  data/train_sft-00000-of-00003-a3ecf92756(…): downloading bytes: ██████████|  244MB, 23.1MB/s  
+data/train_sft-00000-of-00003-a3ecf92756(…): reconstructing file: 100%|██████████|  244MB /  244MB, 23.6MB/s  
+
+data/train_sft-00001-of-00003-0a1804bcb6(…): reconstructing file:   0%|          |  0.00B /  244MB            [Adata/train_sft-00001-of-00003-0a1804bcb6(…): downloading bytes:           |  0.00B            data/train_sft-00001-of-00003-0a1804bcb6(…): downloading bytes: █████████▍|  231MB, 17.9MB/s  
+data/train_sft-00001-of-00003-0a1804bcb6(…): reconstructing file:  82%|████████▏ |  201MB /  244MB            [Adata/train_sft-00001-of-00003-0a1804bcb6(…): downloading bytes: ██████████|  244MB, 23.0MB/s  data/train_sft-00001-of-00003-0a1804bcb6(…): downloading bytes: ██████████|  244MB, 23.0MB/s  
+data/train_sft-00001-of-00003-0a1804bcb6(…): reconstructing file: 100%|██████████|  244MB /  244MB, 23.6MB/s  
+
+data/train_sft-00002-of-00003-ee46ed25cf(…): reconstructing file:   0%|          |  0.00B /  244MB            [Adata/train_sft-00002-of-00003-ee46ed25cf(…): downloading bytes:           |  0.00B            data/train_sft-00002-of-00003-ee46ed25cf(…): downloading bytes: ████████▋ |  212MB, 17.0MB/s  
+data/train_sft-00002-of-00003-ee46ed25cf(…): reconstructing file:  71%|███████   |  172MB /  244MB            [Adata/train_sft-00002-of-00003-ee46ed25cf(…): downloading bytes: ██████████|  244MB, 23.1MB/s  data/train_sft-00002-of-00003-ee46ed25cf(…): downloading bytes: ██████████|  244MB, 23.1MB/s  
+data/train_sft-00002-of-00003-ee46ed25cf(…): reconstructing file: 100%|██████████|  244MB /  244MB, 23.6MB/s  
+
+data/test_sft-00000-of-00001-f7dfac4afe5(…): reconstructing file:   0%|          |  0.00B / 81.2MB            [Adata/test_sft-00000-of-00001-f7dfac4afe5(…): downloading bytes:           |  0.00B            data/test_sft-00000-of-00001-f7dfac4afe5(…): downloading bytes: █████████▌| 77.8MB, 6.27MB/s  
+data/test_sft-00000-of-00001-f7dfac4afe5(…): reconstructing file: 100%|██████████| 81.2MB / 81.2MB            [Adata/test_sft-00000-of-00001-f7dfac4afe5(…): downloading bytes: ██████████| 81.1MB, 7.73MB/s  data/test_sft-00000-of-00001-f7dfac4afe5(…): downloading bytes: ██████████| 81.1MB, 7.73MB/s  
+data/test_sft-00000-of-00001-f7dfac4afe5(…): reconstructing file: 100%|██████████| 81.2MB / 81.2MB, 7.89MB/s  
+
+data/train_gen-00000-of-00003-a6c9fb894b(…): reconstructing file:   0%|          |  0.00B /  244MB            [Adata/train_gen-00000-of-00003-a6c9fb894b(…): downloading bytes:           |  0.00B            data/train_gen-00000-of-00003-a6c9fb894b(…): downloading bytes: ██████▎   |  155MB, 10.7MB/s  
+data/train_gen-00000-of-00003-a6c9fb894b(…): reconstructing file:  27%|██▋       | 67.0MB /  244MB            [Adata/train_gen-00000-of-00003-a6c9fb894b(…): downloading bytes: ██████████|  243MB, 23.0MB/s  data/train_gen-00000-of-00003-a6c9fb894b(…): downloading bytes: ██████████|  243MB, 23.0MB/s  
+data/train_gen-00000-of-00003-a6c9fb894b(…): reconstructing file: 100%|██████████|  244MB /  244MB, 23.5MB/s  
+
+data/train_gen-00001-of-00003-d6a0402e41(…): reconstructing file:   0%|          |  0.00B /  243MB            [Adata/train_gen-00001-of-00003-d6a0402e41(…): downloading bytes:           |  0.00B            data/train_gen-00001-of-00003-d6a0402e41(…): downloading bytes: ███████▉  |  193MB, 14.6MB/s  
+data/train_gen-00001-of-00003-d6a0402e41(…): reconstructing file: 100%|██████████|  243MB /  243MB            [Adata/train_gen-00001-of-00003-d6a0402e41(…): downloading bytes: ██████████|  243MB, 23.0MB/s  data/train_gen-00001-of-00003-d6a0402e41(…): downloading bytes: ██████████|  243MB, 23.0MB/s  
+data/train_gen-00001-of-00003-d6a0402e41(…): reconstructing file: 100%|██████████|  243MB /  243MB, 23.5MB/s  
+
+data/train_gen-00002-of-00003-c0db75b92a(…): reconstructing file:   0%|          |  0.00B /  243MB            [Adata/train_gen-00002-of-00003-c0db75b92a(…): downloading bytes:           |  0.00B            data/train_gen-00002-of-00003-c0db75b92a(…): downloading bytes:           |  200kB            
+data/train_gen-00002-of-00003-c0db75b92a(…): reconstructing file:  28%|██▊       | 67.0MB /  243MB            [Adata/train_gen-00002-of-00003-c0db75b92a(…): downloading bytes: ██████████|  243MB, 22.2MB/s  data/train_gen-00002-of-00003-c0db75b92a(…): downloading bytes: ██████████|  243MB, 22.2MB/s  
+data/train_gen-00002-of-00003-c0db75b92a(…): reconstructing file: 100%|██████████|  243MB /  243MB, 22.6MB/s  
+
+data/test_gen-00000-of-00001-3d4cd830914(…): reconstructing file:   0%|          |  0.00B / 80.4MB            [Adata/test_gen-00000-of-00001-3d4cd830914(…): downloading bytes:           |  0.00B            data/test_gen-00000-of-00001-3d4cd830914(…): downloading bytes: █████████▍| 75.8MB, 6.07MB/s  
+data/test_gen-00000-of-00001-3d4cd830914(…): reconstructing file: 100%|██████████| 80.4MB / 80.4MB            [Adata/test_gen-00000-of-00001-3d4cd830914(…): downloading bytes: ██████████| 80.2MB, 7.65MB/s  data/test_gen-00000-of-00001-3d4cd830914(…): downloading bytes: ██████████| 80.2MB, 7.65MB/s  
+data/test_gen-00000-of-00001-3d4cd830914(…): reconstructing file: 100%|██████████| 80.4MB / 80.4MB, 7.81MB/s  
+
+Generating train_sft split:   0%|          | 0/207865 [00:00<?, ? examples/s][A
+Generating train_sft split:  38%|███▊      | 79289/207865 [00:01<00:01, 75469.98 examples/s][A
+Generating train_sft split:  80%|███████▉  | 165577/207865 [00:02<00:00, 80125.06 examples/s][AGenerating train_sft split: 100%|██████████| 207865/207865 [00:02<00:00, 80838.03 examples/s]
+
+Generating test_sft split:   0%|          | 0/23110 [00:00<?, ? examples/s][AGenerating test_sft split: 100%|██████████| 23110/23110 [00:00<00:00, 96707.07 examples/s]
+
+Generating train_gen split:   0%|          | 0/256032 [00:00<?, ? examples/s][A
+Generating train_gen split:  50%|████▉     | 127344/256032 [00:01<00:01, 121103.58 examples/s][A
+Generating train_gen split:  99%|█████████▉| 254688/256032 [00:02<00:00, 119986.37 examples/s][AGenerating train_gen split: 100%|██████████| 256032/256032 [00:02<00:00, 120446.44 examples/s]
+
+Generating test_gen split:   0%|          | 0/28304 [00:00<?, ? examples/s][AGenerating test_gen split: 100%|██████████| 28304/28304 [00:00<00:00, 132254.18 examples/s]
+[INFO|configuration_utils.py:1035] 2026-12-10 12:42:20,128 >> loading configuration file /tmp/halo-kit/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9/config.json
+[INFO|configuration_utils.py:1109] 2026-12-10 12:42:20,132 >> Model config Inkling2LoopConfig {
+  "architectures": [
+    "Inkling2LoopForConditionalGeneration"
+  ],
+  "dtype": "bfloat16",
+  "eos_token_id": 200006,
+  "image_token_id": 200054,
+  "model_type": "inkling2_loop",
+  "mtp_config": {
+    "block_size": 8,
+    "head_dim": 128,
+    "hidden_size": 2304,
+    "intermediate_size": 9216,
+    "local_layer_ids": [
+      0,
+      2
+    ],
+    "markov_head_type": "rnn_hidden",
+    "markov_rank": 256,
+    "max_position_embeddings": 1048576,
+    "num_attention_heads": 24,
+    "num_hidden_layers": 3,
+    "num_key_value_heads": 8,
+    "o_bias": false,
+    "q_bias": false,
+    "rms_norm_eps": 1e-06,
+    "rope_theta": 1000000.0,
+    "sliding_window_size": 1024,
+    "target_layer_ids": [
+      5,
+      23,
+      41,
+      48
+    ],
+    "torch_dtype": "bfloat16"
+  },
+  "quantization_config": {
+    "quant_algo": "NVFP4",
+    "quant_method": "modelopt"
+  },
+  "text_config": {
+    "attention_dropout": 0.0,
+    "attn_res_normalize_values": true,
+    "bos_token_id": null,
+    "conv_kernel_size": 4,
+    "d_rel": 16,
+    "dtype": "bfloat16",
+    "eos_token_id": 200006,
+    "final_logit_softcapping": 30.0,
+    "head_dim": 128,
+    "hidden_act": "silu",
+    "hidden_size": 2304,
+    "initializer_range": 0.02,
+    "layer_types": [
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid_sliding",
+      "hybrid"
+    ],
+    "local_layer_ids": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      6,
+      7,
+      8,
+      9,
+      10,
+      12,
+      13,
+      14,
+      15,
+      16,
+      18,
+      19,
+      20,
+      21,
+      22
+    ],
+    "log_scaling_alpha": 0.1,
+    "log_scaling_n_floor": 8192,
+    "loop_config": {
+      "core_end": 18,
+      "core_start": 6,
+      "gate_rank": 64,
+      "is_varloop": false,
+      "num_passes": 3
+    },
+    "loop_gate_rank": 64,
+    "loop_layer_index_end": 18,
+    "loop_layer_index_start": 6,
+    "loop_num_passes": 3,
+    "max_position_embeddings": 1048576,
+    "mlp_gate_softcap": 4.0,
+    "mlp_up_softcap": 25.0,
+    "model_type": "inkling2_loop_text",
+    "moe_intermediate_size": 1152,
+    "n_layers_per_attn_res_block": 6,
+    "n_routed_experts": 128,
+    "n_shared_experts": 0,
+    "num_attention_heads": 24,
+    "num_experts_per_tok": 8,
+    "num_hidden_layers": 24,
+    "num_key_value_heads": 8,
+    "o_bias": false,
+    "pad_token_id": null,
+    "q_bias": false,
+    "qk_l2_clip_threshold": 22.627416997969522,
+    "rel_extent": 1024,
+    "rel_l2_clip_threshold": 8.0,
+    "rms_norm_eps": 1e-06,
+    "route_scale": 8.0,
+    "scoring_func": "sigmoid",
+    "sliding_window_size": 1024,
+    "swa_head_dim": 128,
+    "swa_num_attention_heads": 24,
+    "swa_num_key_value_heads": 8,
+    "unpadded_vocab_size": 200058,
+    "use_cache": true,
+    "use_gate_bias": true,
+    "use_value_norm_no_gamma": true,
+    "vocab_size": 201024
+  },
+  "transformers_version": "5.24.1",
+  "vision_config": {
+    "attention_dropout": 0.0,
+    "hidden_act": "gelu",
+    "hidden_size": 1024,
+    "initializer_range": 0.02,
+    "intermediate_size": 4096,
+    "layer_norm_eps": 1e-05,
+    "layer_scale_init_value": 0.1,
+    "mlp_ratio": 4.0,
+    "model_type": "inkling2_vision",
+    "num_attention_heads": 16,
+    "num_channels": 3,
+    "num_hidden_layers": 23,
+    "patch_size": 20,
+    "posemb_grid_size": 32,
+    "projection_hidden_dim": 4096,
+    "projector_bias": false,
+    "rope_parameters": {
+      "rope_theta": 10000.0,
+      "rope_type": "axial"
+    },
+    "spatial_merge_size": 2,
+    "temporal_patch_size": 2,
+    "text_hidden_size": 2304
+  }
+}
+
+[INFO|configuration_utils.py:1108] 2026-12-10 12:42:20,132 >> loading configuration file /tmp/halo-kit/hf/hub/models--thinkingmachines--Inkling-2-Mini/snapshots/fcd43a4241eb71e9f56f5f4d4bb125438cc613d9/generation_config.json
+[INFO|configuration_utils.py:1154] 2026-12-10 12:42:20,133 >> Generate config GenerationConfig {
+  "do_sample": true,
+  "eos_token_id": 200006,
+  "pad_token_id": 199999,
+  "temperature": 1.0
+}
+
+12/10/2026 12:42:20 - WARNING - halo.data.pipeline.map_cache_key - Dataset-map cache fingerprint for build_chat_row_processor.<locals>.process_row skips a value of type dict it cannot fingerprint — changes to that value will NOT invalidate the cache. If it affects the map output, thread it through cache_key_extras.
+
+tokenizing train (num_proc=19):   0%|          | 0/4096 [00:00<?, ? examples/s][A
+tokenizing train (num_proc=19):   0%|          | 5/4096 [00:01<18:40,  3.65 examples/s][A
+tokenizing train (num_proc=19):  89%|████████▉ | 3661/4096 [00:02<00:00, 1866.74 examples/s][Atokenizing train (num_proc=19): 100%|██████████| 4096/4096 [00:02<00:00, 1400.40 examples/s]
+
+filtering train (num_proc=19):   0%|          | 0/4096 [00:00<?, ? examples/s][Afiltering train (num_proc=19): 100%|██████████| 4096/4096 [00:00<00:00, 5637.26 examples/s]
+12/10/2026 12:42:26 - WARNING - halo.data.pipeline.map_cache_key - Dataset-map cache fingerprint for _bake_labels.<locals>.<lambda> skips a value of type dict it cannot fingerprint — changes to that value will NOT invalidate the cache. If it affects the map output, thread it through cache_key_extras.
+
+masking completions in train (num_proc=19):   0%|          | 0/4096 [00:00<?, ? examples/s][A
+masking completions in train (num_proc=19):   2%|▏         | 67/4096 [00:01<01:21, 49.50 examples/s][Amasking completions in train (num_proc=19): 100%|██████████| 4096/4096 [00:02<00:00, 1671.94 examples/s]
+
+Saving the dataset (0/1 shards):   0%|          | 0/800 [00:00<?, ? examples/s][A
+Saving the dataset (1/1 shards): 100%|██████████| 800/800 [00:00<00:00, 145244.71 examples/s][ASaving the dataset (1/1 shards): 100%|██████████| 800/800 [00:00<00:00, 140606.91 examples/s]
+
+Saving the dataset (0/1 shards):   0%|          | 0/1 [00:00<?, ? examples/s][A
+Saving the dataset (1/1 shards): 100%|██████████| 1/1 [00:00<00:00, 400.95 examples/s][ASaving the dataset (1/1 shards): 100%|██████████| 1/1 [00:00<00:00, 381.86 examples/s]
+
+Saving the dataset (0/1 shards):   0%|          | 0/800 [00:00<?, ? examples/s][A
+Saving the dataset (1/1 shards): 100%|██████████| 800/800 [00:00<00:00, 132778.41 examples/s][ASaving the dataset (1/1 shards): 100%|██████████| 800/800 [00:00<00:00, 129100.20 examples/s]
+
+Saving the dataset (0/1 shards):   0%|          | 0/1 [00:00<?, ? examples/s][A
+Saving the dataset (1/1 shards): 100%|██████████| 1/1 [00:00<00:00, 413.68 examples/s][ASaving the dataset (1/1 shards): 100%|██████████| 1/1 [00:00<00:00, 391.99 examples/s]
+
+Saving the dataset (0/1 shards):   0%|          | 0/400 [00:00<?, ? examples/s][A
+Saving the dataset (1/1 shards): 100%|██████████| 400/400 [00:00<00:00, 61628.83 examples/s][ASaving the dataset (1/1 shards): 100%|██████████| 400/400 [00:00<00:00, 60137.70 examples/s]
+
+Saving the dataset (0/1 shards):   0%|          | 0/1 [00:00<?, ? examples/s][A
+Saving the dataset (1/1 shards): 100%|██████████| 1/1 [00:00<00:00, 448.78 examples/s][ASaving the dataset (1/1 shards): 100%|██████████| 1/1 [00:00<00:00, 425.04 examples/s]
+[data] inkling2-mini-sft-lora-1gpu seq 1024: 1 data-parallel ranks, sha256 313bfe2ff1eeeb160b77671cba895ca7af03b32bf690677c4e8800fa3802eb0f
+[data] inkling2-mini-sft-lora-1gpu seq 2048: 1 data-parallel ranks, sha256 0dfd6485e54c0137252569f4d7922b0255c2c3f5389fa91ed337141927012bec
+[data] inkling2-mini-sft-lora-1gpu seq 4096: 1 data-parallel ranks, sha256 23bf9867b820d52e14d26c253c8aa59d031240f31ccdff0e8cfe6c70fcd667f0
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 base in /tmp/halo-kit/result/max-batch/1024x1
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 2 base in /tmp/halo-kit/result/max-batch/1024x2
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 4 base in /tmp/halo-kit/result/max-batch/1024x4
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 8 base in /tmp/halo-kit/result/max-batch/1024x8
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 16 base in /tmp/halo-kit/result/max-batch/1024x16
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 32 base in /tmp/halo-kit/result/max-batch/1024x32
+[compare] seq 1k, batch max: the base fits batch 16
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 1 base in /tmp/halo-kit/result/max-batch/2048x1
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 2 base in /tmp/halo-kit/result/max-batch/2048x2
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 4 base in /tmp/halo-kit/result/max-batch/2048x4
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 8 base in /tmp/halo-kit/result/max-batch/2048x8
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 16 base in /tmp/halo-kit/result/max-batch/2048x16
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 12 base in /tmp/halo-kit/result/max-batch/2048x12
+[compare] seq 2k, batch max: the base fits batch 8
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 head in /tmp/halo-kit/result/1024x1/warm-up-head
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 base in /tmp/halo-kit/result/1024x1/warm-up-base
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 base in /tmp/halo-kit/result/1024x1/base-1
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 head in /tmp/halo-kit/result/1024x1/head-1
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 head in /tmp/halo-kit/result/1024x1/head-2
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 base in /tmp/halo-kit/result/1024x1/base-2
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 base in /tmp/halo-kit/result/1024x1/base-3
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 1 head in /tmp/halo-kit/result/1024x1/head-3
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 16 head in /tmp/halo-kit/result/1024x16/head-1
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 16 base in /tmp/halo-kit/result/1024x16/base-1
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 16 base in /tmp/halo-kit/result/1024x16/base-2
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 16 head in /tmp/halo-kit/result/1024x16/head-2
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 16 head in /tmp/halo-kit/result/1024x16/head-3
+[compare] inkling2-mini-sft-lora-1gpu seq 1k, batch 16 base in /tmp/halo-kit/result/1024x16/base-3
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 1 base in /tmp/halo-kit/result/2048x1/base-1
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 1 head in /tmp/halo-kit/result/2048x1/head-1
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 1 head in /tmp/halo-kit/result/2048x1/head-2
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 1 base in /tmp/halo-kit/result/2048x1/base-2
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 1 base in /tmp/halo-kit/result/2048x1/base-3
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 1 head in /tmp/halo-kit/result/2048x1/head-3
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 8 head in /tmp/halo-kit/result/2048x8/head-1
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 8 base in /tmp/halo-kit/result/2048x8/base-1
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 8 base in /tmp/halo-kit/result/2048x8/base-2
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 8 head in /tmp/halo-kit/result/2048x8/head-2
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 8 head in /tmp/halo-kit/result/2048x8/head-3
+[compare] inkling2-mini-sft-lora-1gpu seq 2k, batch 8 base in /tmp/halo-kit/result/2048x8/base-3
+[compare] inkling2-mini-sft-lora-1gpu seq 4k, batch 1 base in /tmp/halo-kit/result/4096x1/base-1
+[compare] inkling2-mini-sft-lora-1gpu seq 4k, batch 1 head in /tmp/halo-kit/result/4096x1/head-1
+[compare] inkling2-mini-sft-lora-1gpu seq 4k, batch 1 head in /tmp/halo-kit/result/4096x1/head-2
+[compare] inkling2-mini-sft-lora-1gpu seq 4k, batch 1 base in /tmp/halo-kit/result/4096x1/base-2
+[compare] inkling2-mini-sft-lora-1gpu seq 4k, batch 1 base in /tmp/halo-kit/result/4096x1/base-3
+[compare] inkling2-mini-sft-lora-1gpu seq 4k, batch 1 head in /tmp/halo-kit/result/4096x1/head-3
+inkling2-mini-sft-lora-1gpu: base 4a6c0a604202, head d915ba7f46d1
+point                    base tokens/s/GPU   head tokens/s/GPU  speedup  base GiB  head GiB  checks
+seq 1k, batch 1                    1,237.4             2,724.1    2.202      53.6      69.3  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 1k, batch 16                   2,698.0             5,612.8    2.080     119.2     109.0  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 2k, batch 1                    2,254.6             4,694.5    2.082      58.0      89.3  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 2k, batch 8                    2,860.1             5,320.6    1.860     119.2     109.0  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 4k, batch 1                    2,673.7             5,470.6    2.046      66.7     114.5  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+gain (geometric mean over 5 of 5 points): 2.051 (+105.1%, 5 points outside noise)
+[compare] wrote /tmp/halo-kit/result/result.json
+[halo-kit] kit status 0
+inkling2-mini-sft-lora-1gpu: base 4a6c0a604202, head d915ba7f46d1
+point                    base tokens/s/GPU   head tokens/s/GPU  speedup  base GiB  head GiB  checks
+seq 1k, batch 1                    1,237.4             2,724.1    2.202      53.6      69.3  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 1k, batch 16                   2,698.0             5,612.8    2.080     119.2     109.0  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 2k, batch 1                    2,254.6             4,694.5    2.082      58.0      89.3  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 2k, batch 8                    2,860.1             5,320.6    1.860     119.2     109.0  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+seq 4k, batch 1                    2,673.7             5,470.6    2.046      66.7     114.5  finite_loss ok, batch_digests ok, order ok, data ok, step1_loss ok, loss_band ok, loss_mean ok
+gain (geometric mean over 5 of 5 points): 2.051 (+105.1%, 5 points outside noise)
+
+No result block:
+- --points left out 4096xmax, 8192x1, 8192xmax, 16384x1, 16384xmax, 32768x1, 32768xmax; the result block reports every point of the row
+[halo-kit] saved to /outputs/runs/inkling2-mini-sft-lora-1gpu-d915ba7f46d1-run-h200-1796906461-beffc6
