@@ -23,6 +23,7 @@ import torch
 import torch.nn.functional as F
 from peft import PeftConfig
 from torch import nn
+from torch.distributed.tensor import DTensor
 from torch.utils.data import Dataset, IterableDataset
 from transformers import (
     BaseImageProcessor,
@@ -57,6 +58,7 @@ from halo.models.gradient_checkpointing_plan import checkpointing_off
 from halo.models.introspection.config_access import text_config
 from halo.models.introspection.context_window import is_bounded_length
 from halo.models.moe.config_fields import has_routed_experts
+from halo.models.packed_decoder_layers import PackedLayers, packed_layers_refusal
 from halo.models.segment_markers import SegmentMarkers, single_row_varlen_kwargs
 from halo.runtime.collectives import all_gather_cat
 from halo.runtime.ranks import is_global_main_process
@@ -147,6 +149,8 @@ class OfflineGRPOTrainer(
     # HALO_OFFLINE_GRPO_SKIP_RECOMPUTE, resolved after the parent's setup, and whether its one INFO line was logged.
     _skips_recompute: bool = False
     _announced_recompute_skip: bool = False
+    # The compiled Qwen3 layer a lone-document padding-free training forward runs through, where it applies.
+    _packed_layers: PackedLayers | None = None
 
     # Buffered per-sample key → logged sign prefixes (unclamped: negative side only, where it binds).
     _SIGN_METRIC_KEYS = {
@@ -346,6 +350,7 @@ class OfflineGRPOTrainer(
             else:
                 logger.info("Offline GRPO: scoring padded rows as padded: %s", self._padded_rows_reason)
         self._skips_recompute = self._resolve_recompute_skip()
+        self._packed_layers = self._build_packed_layers()
         if self._precompute_reference:
             self.train_dataset = self._precompute_reference_logps(self.train_dataset, "training")
             if self.eval_dataset is not None:
@@ -375,6 +380,23 @@ class OfflineGRPOTrainer(
                 "variable or set gradient_checkpointing_plan: off."
             )
         return True
+
+    def _build_packed_layers(self) -> PackedLayers | None:
+        """On the padding-free path, the compiled decoder layer, built and warmed here so no step compiles. A run that
+        compiles the whole model (``torch_compile``) keeps that instead."""
+        if self._padded_rows_reason is not None or self.args.torch_compile:
+            return None
+        model = self.accelerator.unwrap_model(self.model)
+        reason = packed_layers_refusal(model)
+        if reason is None and any(isinstance(parameter, DTensor) for parameter in model.parameters()):
+            reason = "the parameters are sharded (TP or FSDP)"
+        if reason is not None:
+            if is_global_main_process():
+                logger.info("Offline GRPO: decoder layers run eagerly: %s", reason)
+            return None
+        if is_global_main_process():
+            logger.info("Offline GRPO: compiling the packed decoder layer for lone-document training forwards")
+        return PackedLayers(model)
 
     def _policy_forward_scope(self, model, tokens: int) -> AbstractContextManager:
         """COLLECTIVE on a training forward with the switch on (:func:`layers_skipping_recompute`): the policy forward
@@ -442,9 +464,7 @@ class OfflineGRPOTrainer(
         input_ids, attention_mask, logits_to_keep = self._joined_rows(inputs)
         completion_mask = inputs["completion_attention_mask"]
         advantages = inputs["advantage"]  # [B], pre-computed at tokenization (no gather needed)
-        # The padded width bounds the padding-free forward's tokens too, read with no host sync.
-        with self._policy_forward_scope(model, input_ids.numel()):
-            logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
+        logps = self._get_per_token_logps(model, input_ids, attention_mask, logits_to_keep)
 
         ref_logps = None
         if self.beta != 0.0:
@@ -518,24 +538,35 @@ class OfflineGRPOTrainer(
         return input_ids, attention_mask, completion_ids.size(1)
 
     def _get_per_token_logps(self, model, input_ids, attention_mask, logits_to_keep):
+        """Each forward runs in :meth:`_policy_forward_scope`, entered once per call on every path, so every rank joins
+        its agreement alike: over the real tokens where the rows flatten, whose spans are on the host already, else
+        over the padded batch."""
         if self._scores_full_logits:
             if self._padded_rows_reason is None and model.training:
                 # A batch with no padding takes it too: its handed-over varlen set spares the per-layer host sync
                 # transformers' flash path spends checking a lone row's positions for packed documents.
                 spans, widths = dense_row_spans(attention_mask, logits_to_keep)
                 if any(widths):
-                    return padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep)
+                    tokens = sum(hi - lo for lo, hi in spans)
+                    packed = self._packed_layers
+                    with (
+                        self._policy_forward_scope(model, tokens),
+                        packed.scope() if packed is not None and packed.serves(tokens) else nullcontext(),
+                    ):
+                        return padding_free_completion_logps(model, input_ids, spans, widths, logits_to_keep)
             # +1 because the last logit (next-token pred) is excluded below.
-            logits = model(
-                input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1
-            ).logits
+            with self._policy_forward_scope(model, input_ids.numel()):
+                logits = model(
+                    input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=logits_to_keep + 1
+                ).logits
             logits = logits[:, :-1, :]  # (B, L-1, V)
 
             input_ids = input_ids[:, -logits_to_keep:]
             logits = logits[:, -logits_to_keep:]
             selected_logps = selective_log_softmax(logits, input_ids)
         else:
-            selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)
+            with self._policy_forward_scope(model, input_ids.numel()):
+                selected_logps, _ = self._chunked_completion_logps(model, input_ids, attention_mask, logits_to_keep)
         return selected_logps
 
     @property

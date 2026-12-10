@@ -18,6 +18,7 @@ from halo.models.gradient_checkpointing import enable_scoped_gradient_checkpoint
 from halo.models.gradient_checkpointing_plan import plan_layers
 from halo.trainers.grpo.objective.offline_loss import offline_loss, offline_token_objective
 from halo.trainers.grpo.offline import recompute_skip
+from halo.trainers.grpo.offline import trainer as trainer_module
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 from tests.common.gloo import run_gloo_ranks
 from tests.common.packed_flash_varlen import set_attn_implementation
@@ -54,14 +55,17 @@ def _batch() -> dict[str, torch.Tensor]:
     return OfflineGRPODataCollatorWithPadding(pad_token_id=0)(features)
 
 
-def _trainer(skips: bool) -> OfflineGRPOTrainer:
-    """The attributes the scorer and the scope read, on the padded full-logits path the 6144x1 row takes."""
+def _trainer(skips: bool, padded_rows_reason: str | None = "padded") -> OfflineGRPOTrainer:
+    """The attributes the scorer and the scope read, on the padded full-logits path the 6144x1 row takes unless
+    ``padded_rows_reason`` is None."""
     scorer = types.SimpleNamespace(
         _scores_full_logits=True,
-        _padded_rows_reason="padded",
+        _padded_rows_reason=padded_rows_reason,
         _skips_recompute=skips,
         _announced_recompute_skip=False,
+        _packed_layers=None,
     )
+    scorer._policy_forward_scope = types.MethodType(OfflineGRPOTrainer._policy_forward_scope, scorer)
     return cast(OfflineGRPOTrainer, scorer)
 
 
@@ -79,11 +83,10 @@ def _replays(model) -> list[int]:
 
 
 def _step(trainer: OfflineGRPOTrainer, model, batch):
-    """The loss forward as ``_compute_loss_inner`` scopes it, the backward after the scope closed."""
+    """The loss forward as ``_compute_loss_inner`` runs it, the scorer scoping its own forward."""
     model.zero_grad(set_to_none=True)
     input_ids, attention_mask, logits_to_keep = OfflineGRPOTrainer._joined_rows(batch)
-    with OfflineGRPOTrainer._policy_forward_scope(trainer, model, input_ids.numel()):
-        logps = OfflineGRPOTrainer._get_per_token_logps(trainer, model, input_ids, attention_mask, logits_to_keep)
+    logps = OfflineGRPOTrainer._get_per_token_logps(trainer, model, input_ids, attention_mask, logits_to_keep)
     per_token_loss, _ = offline_token_objective(
         logps, logps, batch["advantage"], policy_gradient_formulation="reinforce"
     )
@@ -145,6 +148,19 @@ def test_off_the_device_nothing_is_skipped():
     """The CPU tier's model has no device memory to read, so it keeps its recompute."""
     model = _model(reentrant=False)
     assert recompute_skip.layers_skipping_recompute(model, 64) == []
+
+
+def test_the_flattened_forward_is_sized_by_its_real_tokens(monkeypatch):
+    """Where the rows flatten, the forward runs the batch's real tokens alone; sizing it by the padded batch would
+    recompute steps that fit."""
+    sized: list[int] = []
+    monkeypatch.setattr(trainer_module, "layers_skipping_recompute", lambda model, tokens: sized.append(tokens) or [])
+    monkeypatch.setattr(trainer_module, "padding_free_completion_logps", lambda *args: torch.zeros(1))
+    model = _model(reentrant=False)
+    input_ids, attention_mask, logits_to_keep = OfflineGRPOTrainer._joined_rows(_batch())
+    trainer = _trainer(skips=True, padded_rows_reason=None)
+    OfflineGRPOTrainer._get_per_token_logps(trainer, model, input_ids, attention_mask, logits_to_keep)
+    assert sized == [sum(prompt + completion for prompt, completion in LENGTHS)] != [input_ids.numel()]
 
 
 def _resolver(model, callbacks) -> OfflineGRPOTrainer:
