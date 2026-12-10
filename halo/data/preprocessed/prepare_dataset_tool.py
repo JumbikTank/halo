@@ -21,7 +21,13 @@ from halo.checkpoint.atomic import DISPLACED_SUFFIX, clear_staging_path
 from halo.data.collators.collator_rules import reject_unpackable_family
 from halo.data.conversation import TEMPLATE_COLUMN_KNOBS
 from halo.data.pipeline.coordinated_map import dataset_num_proc_override, ensure_cache_dir, scratch_dataset_maps
-from halo.data.preprocessed.bulk_text_bake import BULK_MAX_TEXT_BYTES, bulk_bake_requested, bulk_text_config_refusal
+from halo.data.preprocessed.bulk_text_bake import (
+    BULK_MAX_TEXT_BYTES,
+    LoadingTokenizer,
+    bulk_bake_requested,
+    bulk_text_config_refusal,
+    loaded_tokenizer,
+)
 from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.render_columns import reject_missing_render_column
@@ -88,7 +94,17 @@ def apply_tokenizer_overrides(tokenizer, config: PreprocessingConfig) -> None:
         tokenizer.pad_token = tokenizer.eos_token
 
 
-def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer:
+def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer | LoadingTokenizer:
+    """The run's tokenizer. For a bake :func:`bulk_text_config_refusal` admits with a local tokenizer.json, a
+    :class:`LoadingTokenizer`, its load (:func:`load_tokenizer_now`) and gigatoken's encoder of the file both started on
+    threads, so they overlap the input read; ``tokenize_dataset`` takes it."""
+    tokenizer_file = os.path.join(config.model_name_or_path, "tokenizer.json")
+    if bulk_text_config_refusal(config) is None and os.path.isfile(tokenizer_file):
+        return LoadingTokenizer(lambda: load_tokenizer_now(config), tokenizer_file)
+    return load_tokenizer_now(config)
+
+
+def load_tokenizer_now(config: PreprocessingConfig) -> PreTrainedTokenizer:
     logger.info(f"Loading tokenizer from {config.model_name_or_path}")
     tokenizer = AutoTokenizer.from_pretrained(config.model_name_or_path, trust_remote_code=config.trust_remote_code)
     apply_tokenizer_overrides(tokenizer, config)
@@ -384,7 +400,9 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             staged = stage_local_output(destination, args.overwrite)
         else:
             staged = stage_remote_output(output_type, output_key, scratch, args)
-        tokenizer_or_processor = load_vlm_processor(config) if config.is_vlm else load_tokenizer(config)
+        tokenizer_or_processor = (
+            load_vlm_processor(config) if config.is_vlm else loaded_tokenizer(load_tokenizer(config))
+        )
         dataset = load_input_dataset(args) if read is None else load_input_dataset(args, read)
         require_declared_columns(dataset, config, args.input)
         try:

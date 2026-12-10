@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -19,7 +20,7 @@ from tokenizers import Tokenizer
 from tokenizers.decoders import ByteLevel as ByteLevelDecoder
 from tokenizers.models import BPE
 from tokenizers.pre_tokenizers import ByteLevel
-from transformers import PreTrainedTokenizerFast
+from transformers import AutoTokenizer, PreTrainedTokenizerFast
 from trl.data_utils import _pack_bfd
 
 from halo.data.preprocessed import bulk_text_bake, preparation, prepare_dataset_tool, tokenization
@@ -32,6 +33,7 @@ from halo.data.preprocessed.metadata import PreprocessingConfig
 from halo.data.preprocessed.preparation import preprocess_dataset
 from halo.data.preprocessed.prepare_dataset_tool import PrepareDatasetArguments, load_input_dataset
 from halo.data.preprocessed.tokenization import tokenize_dataset
+from halo.data.sources import parquet_pages
 from halo.data.sources.loading import reload_in_memory_parquet
 from tests.common.models import NEMOTRON_3_5_LIGHTNING, QWEN3_0_6B
 from tests.common.tiny_models import word_level_tokenizer
@@ -308,6 +310,35 @@ def test_an_encoder_diverging_from_the_tokenizer_takes_the_per_row_path(
     assert packed["train"].to_dict() == stock["train"].to_dict()
 
 
+def test_a_document_with_a_letter_newer_than_re2s_tables_is_spot_checked(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A document holding a letter of a Unicode version RE2's tables predate (U+10940, Unicode 17), which gigatoken and
+    tokenizers may split apart, is always among the spot check's documents: an encoder diverging only on it sends the
+    split row by row."""
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    real = bulk_text_bake.build_bulk_encoder
+
+    class OffOnNewLetters:
+        def __init__(self, encoder) -> None:
+            self.encoder = encoder
+
+        def encode_batch(self, texts):
+            encoded = self.encoder.encode_batch(texts)
+            return encoded + 1 if isinstance(texts, list) and any("\U00010940" in text for text in texts) else encoded
+
+    texts = _corpus(600)
+    texts[3] = "a word in a newer script: \U00010940\U00010941"
+    dataset = Dataset.from_dict({"text": texts})
+    caplog.set_level(logging.WARNING, logger=bulk_text_bake.__name__)
+    monkeypatch.setattr(bulk_text_bake, "build_bulk_encoder", lambda tok: OffOnNewLetters(real(tok)))
+    rows = tokenize_dataset(dataset, tokenizer, _config(QWEN3_0_6B))
+    fallback = _fallback_warnings(caplog)
+    assert len(fallback) == 1 and "diverges from the tokenizer" in fallback[0], fallback
+    _per_row(monkeypatch)
+    assert rows.to_dict() == tokenize_dataset(dataset, tokenizer, _config(QWEN3_0_6B)).to_dict()
+
+
 def _byte_level_bpe_missing_a_byte() -> PreTrainedTokenizerFast:
     """A byte-level BPE whose vocab lacks the NUL byte's symbol, as BLOOM's, Falcon's and StarCoder2's lack bytes:
     Halo's gate admits it and transformers encodes text without NUL, but gigatoken 0.9.0 cannot load it."""
@@ -341,6 +372,94 @@ def test_a_tokenizer_gigatoken_cannot_load_takes_the_per_row_path(
     assert replace(baked["metadata"], created_at="") == replace(stock["metadata"], created_at="")
 
 
+def _loading(tokenizer: Any, directory, loaded: Any = None) -> bulk_text_bake.LoadingTokenizer:
+    """A :class:`LoadingTokenizer` over ``tokenizer`` saved to ``directory``, loading ``loaded``, else the saved
+    tokenizer as transformers loads it."""
+    tokenizer.save_pretrained(directory)
+    load = (lambda: loaded) if loaded is not None else (lambda: AutoTokenizer.from_pretrained(directory))
+    return bulk_text_bake.LoadingTokenizer(load, str(directory / "tokenizer.json"))
+
+
+@pytest.mark.parametrize("name", _TOKENIZERS)
+def test_a_loading_tokenizer_bakes_with_its_file_encoder(
+    name: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path
+) -> None:
+    """The encoder gigatoken builds from tokenizer.json while the tokenizer loads in its forked process gives the
+    per-row map's rows, and stands on that process's report: the loaded backend is never built into an encoder."""
+    tokenizer = _tokenizer(name)
+    config = _config(name)
+    dataset = Dataset.from_dict({"text": _corpus(600)})
+    loading = _loading(tokenizer, tmp_path)
+    monkeypatch.setattr(bulk_text_bake, "build_bulk_encoder", lambda _: pytest.fail("the file encoder did not stand"))
+    caplog.set_level(logging.WARNING, logger=bulk_text_bake.__name__)
+    bulk = tokenize_dataset(dataset, loading, config)
+    assert not _fallback_warnings(caplog)
+    _per_row(monkeypatch)
+    columns = ("input_ids", "attention_mask")
+    assert _rows(bulk, columns) == _rows(tokenize_dataset(dataset, tokenizer, config), columns)
+
+
+@pytest.mark.parametrize("loaded", ["an added token", "split_special_tokens"])
+def test_a_loaded_tokenizer_unlike_its_file_never_keeps_the_file_encoders_ids(
+    loaded: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path
+) -> None:
+    """transformers may change the backend as it loads: a token added past the file is encoded in bulk under the
+    loaded backend's own encoder, and a loaded tokenizer the bulk path refuses is tokenized row by row with the
+    fallback WARNING; either way the rows are the per-row map's under the loaded tokenizer."""
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    tokenizer.save_pretrained(tmp_path / "saved")
+    if loaded == "an added token":
+        live = AutoTokenizer.from_pretrained(tmp_path / "saved")
+        live.add_tokens(["<|zqxj|>"], special_tokens=True)
+    else:
+        live = AutoTokenizer.from_pretrained(tmp_path / "saved", split_special_tokens=True)
+    config = _config(QWEN3_0_6B)
+    dataset = Dataset.from_dict({"text": ["one <|zqxj|> two", "<|im_end|> three", "four"]})
+    caplog.set_level(logging.WARNING, logger=bulk_text_bake.__name__)
+    rows = tokenize_dataset(dataset, _loading(tokenizer, tmp_path, live), config)
+    fallback = _fallback_warnings(caplog)
+    assert len(fallback) == (loaded == "split_special_tokens"), fallback
+    _per_row(monkeypatch)
+    assert rows.to_dict() == tokenize_dataset(dataset, live, config).to_dict()
+
+
+def test_a_forked_load_that_never_reports_is_killed_and_the_tokenizer_loads_here(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A fork taken while another thread held a lock may hang: past the timeout the bake kills its process, loads the
+    tokenizer itself and gives the per-row map's rows."""
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    tokenizer.save_pretrained(tmp_path)
+    parent = os.getpid()
+
+    def load():
+        if os.getpid() != parent:
+            time.sleep(3600)
+        return AutoTokenizer.from_pretrained(tmp_path)
+
+    monkeypatch.setattr(bulk_text_bake, "_REPORT_TIMEOUT_SECONDS", 1)
+    config = _config(QWEN3_0_6B)
+    dataset = Dataset.from_dict({"text": _corpus(50)})
+    loading = bulk_text_bake.LoadingTokenizer(load, str(tmp_path / "tokenizer.json"))
+    rows = tokenize_dataset(dataset, loading, config)
+    assert not loading._process.is_alive()
+    _per_row(monkeypatch)
+    assert rows.to_dict() == tokenize_dataset(dataset, tokenizer, config).to_dict()
+
+
+def test_load_tokenizer_starts_loading_a_bulk_bakes_tokenizer(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """For a bake the bulk path may take, ``load_tokenizer`` returns a :class:`LoadingTokenizer`, whose attributes
+    are the tokenizer's (the reference kit reads ``backend_tokenizer``); without the variable, the tokenizer."""
+    tokenizer = _tokenizer(QWEN3_0_6B)
+    tokenizer.save_pretrained(tmp_path)
+    config = PreprocessingConfig(model_name_or_path=str(tmp_path), mode="text")
+    loading = prepare_dataset_tool.load_tokenizer(config)
+    assert isinstance(loading, bulk_text_bake.LoadingTokenizer)
+    assert loading.backend_tokenizer.to_str() == tokenizer.backend_tokenizer.to_str()
+    monkeypatch.delenv(BULK_BAKE_ENV)
+    assert not isinstance(prepare_dataset_tool.load_tokenizer(config), bulk_text_bake.LoadingTokenizer)
+
+
 def test_a_local_parquet_loads_in_memory_and_back_for_the_per_row_path(tmp_path, monkeypatch) -> None:
     """The in-memory read writes no ``datasets`` cache and holds the rows the cached load holds; the per-row path
     loads the file again through ``datasets``, as it always did."""
@@ -369,16 +488,17 @@ def test_a_parquet_past_the_text_bound_loads_through_datasets(tmp_path, monkeypa
 
 
 def test_a_string_column_is_joined_as_large_string() -> None:
-    """Chunks of a ``string`` column join as ``large_string``, whose offsets hold past 2 GiB of text, sliced chunks
-    included."""
-    chunks = [pa.array(["ab", None, "cde"]), pa.array(["x", "", "yz", "w"]).slice(1, 3)]
+    """Chunks of a ``string`` column join as one ``large_string`` buffer, whose offsets hold past 2 GiB of text,
+    sliced chunks and an empty one included; a null row joins as its (empty) bytes."""
+    chunks = [pa.array(["ab", None, "cde"]), pa.array([], pa.string()), pa.array(["x", "", "yz", "w"]).slice(1, 3)]
     dataset = Dataset(InMemoryTable(pa.table({"text": pa.chunked_array(chunks)})))
-    joined = bulk_text_bake._text_column(dataset, "text")
-    assert joined.type == pa.large_string()
-    assert joined.to_pylist() == ["ab", None, "cde", "", "yz", "w"]
-    filled = joined.fill_null("")
-    offsets = bulk_text_bake._string_offsets(filled)
-    assert offsets.tolist() == [0, 2, 2, 5, 5, 7, 8]
+    for threads in (1, 2):
+        joined, offsets = bulk_text_bake._text_column(dataset, "text", threads)
+        assert joined.type == pa.large_string()
+        assert joined.to_pylist() == ["ab", "", "cde", "", "yz", "w"]
+        assert offsets.tolist() == [0, 2, 2, 5, 5, 7, 8]
+    one = Dataset(InMemoryTable(pa.table({"text": pa.array(["x", "", "yz", "w"]).slice(1, 3)})))
+    assert bulk_text_bake._text_column(one, "text", 2)[0].to_pylist() == ["", "yz", "w"]
 
 
 def test_without_the_variable_a_local_parquet_loads_through_datasets(tmp_path, monkeypatch) -> None:
@@ -387,6 +507,51 @@ def test_without_the_variable_a_local_parquet_loads_through_datasets(tmp_path, m
     pq.write_table(pa.table({"text": ["one", "two"]}), path)
     loaded = load_input_dataset(PrepareDatasetArguments(input=str(path), output=str(tmp_path / "out")))["train"]
     assert loaded.cache_files
+
+
+# How pyarrow writes the file; past ``dictionary_pagesize_limit`` its pages fall back from dictionary to plain.
+_PAGE_LAYOUTS = {
+    "dictionary falling back to plain pages": {},
+    "plain pages only": {"use_dictionary": False},
+    "every page dictionary-encoded": {"dictionary_pagesize_limit": 1 << 20},
+    "data page v2": {"data_page_version": "2.0"},
+    "zstd and a page index": {"compression": "zstd", "write_page_index": True},
+    "several row groups": {"row_group_size": 700, "use_dictionary": False},
+}
+
+
+@pytest.mark.parametrize("layout", list(_PAGE_LAYOUTS))
+def test_a_parquet_string_column_decodes_in_page_windows_as_read_table(layout: str, tmp_path, monkeypatch) -> None:
+    """A string column decoded in windows of whole pages on threads gives ``pq.read_table``'s rows, schema and
+    metadata, nulls and the other columns included, for each page layout pyarrow writes."""
+    monkeypatch.setattr(parquet_pages, "_WINDOWED_CHUNK_BYTES", 1)
+    texts = _corpus(3000, seed=1)
+    if layout == "every page dictionary-encoded":
+        texts = [texts[index % 40] for index in range(3000)]
+    path = tmp_path / "sample.parquet"
+    table = pa.table({"id": [str(index) for index in range(3000)], "text": texts, "n": list(range(3000))})
+    layout_options = {"dictionary_pagesize_limit": 20_000, **_PAGE_LAYOUTS[layout]}
+    pq.write_table(table, path, data_page_size=8_000, write_batch_size=100, **layout_options)
+    read = parquet_pages.read_table_parallel(str(path), 4)
+    assert read.equals(pq.read_table(path)) and read.schema.equals(pq.read_table(path).schema, check_metadata=True)
+    assert (
+        read.column("text").num_chunks > pq.ParquetFile(path).metadata.num_row_groups or "dictionary-encoded" in layout
+    )
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        pa.table({"text": pa.array(["a", None, "bc"] * 50, pa.large_string())}),
+        pa.table({"text": ["a", None, "bc"] * 50, "nested": [[1, 2]] * 150}),
+    ],
+    ids=["large_string", "nested column"],
+)
+def test_a_parquet_layout_not_windowed_reads_through_read_table(table: pa.Table, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(parquet_pages, "_WINDOWED_CHUNK_BYTES", 1)
+    path = tmp_path / "sample.parquet"
+    pq.write_table(table, path)
+    assert parquet_pages.read_table_parallel(str(path), 4).equals(pq.read_table(path))
 
 
 @pytest.mark.skipif(not os.environ.get(_SAMPLE_ENV), reason=f"{_SAMPLE_ENV} names no pinned sample parquet")

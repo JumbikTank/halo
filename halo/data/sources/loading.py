@@ -22,6 +22,7 @@ from halo.data.render_columns import (
     resolve_declared_render_columns,
 )
 from halo.data.sources.corpus import build_corpus, placeholder_test_split, resolve_dataset_ratios, subset_dataset_dict
+from halo.data.sources.parquet_pages import read_table_parallel
 from halo.data.sources.paths import (
     DATA_FILE_BUILDERS,
     METADATA_FILE,
@@ -38,6 +39,7 @@ from halo.data.sources.paths import (
 from halo.data.sources.replica_identity import reject_divergent_replicas
 from halo.data.sources.s3_dataset_store import load_dataset_from_s3_uri, share_control_files
 from halo.data.sources.sharded_dataset import ShardedDatasetLoader
+from halo.hardware import available_cpu_count
 from halo.log import info_logger
 from halo.runtime.collectives import combine_across_ranks
 from halo.runtime.consensus import (
@@ -124,9 +126,11 @@ def in_memory_parquet_path(source: str, max_bytes: int) -> str | None:
 
 def read_parquet_in_memory(path: str) -> Dataset:
     """The local parquet file ``path`` as an in-memory ``train`` split, writing no ``datasets`` cache: rows, columns
-    and features as ``load_dataset_from_source`` loads them. :func:`reload_in_memory_parquet` turns it back into that
-    load for the per-row path."""
-    dataset = Dataset(InMemoryTable(pq.read_table(path)), split=Split.TRAIN, fingerprint=generate_random_fingerprint())
+    and features as ``load_dataset_from_source`` loads them, a large string column decoded on the CPUs the process may
+    use (:func:`read_table_parallel`). :func:`reload_in_memory_parquet` turns it back into that load for the per-row
+    path."""
+    table = read_table_parallel(path, available_cpu_count())
+    dataset = Dataset(InMemoryTable(table), split=Split.TRAIN, fingerprint=generate_random_fingerprint())
     _in_memory_parquet_paths[dataset] = path
     return dataset
 
