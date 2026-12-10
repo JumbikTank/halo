@@ -15,6 +15,8 @@ from torch.nn.attention.flex_attention import AuxRequest, BlockMask, create_bloc
 from transformers.masking_utils import ALL_MASK_ATTENTION_FUNCTIONS, eager_mask, flash_attention_mask
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
+from halo.models.attention.inkling2_far_split import far_split_applies, merge_far_attention
+
 logger = logging.getLogger(__name__)
 
 INKLING2_RELATIVE_FLEX = "inkling2_relative_flex"
@@ -198,7 +200,11 @@ def inkling2_relative_flex_attention(
         position_ids = torch.arange(length, device=query.device).unsqueeze(0)
     if attention_mask is not None and attention_mask.dim() != 2:
         raise ValueError(f"{INKLING2_RELATIVE_FLEX} takes a 2D padding mask, got shape {tuple(attention_mask.shape)}.")
-    block_masks = _row_block_masks(position_ids, attention_mask, sliding_window, batch, length)
+    # A full-attention layer's keys past the relative extent take no bias: FA3 runs them (inkling2_far_split), and the
+    # kernel here the band within the extent.
+    far_split = sliding_window is None and far_split_applies(query, extent, attention_mask, position_ids)
+    window = extent if far_split else sliding_window
+    block_masks = _row_block_masks(position_ids, attention_mask, window, batch, length)
     padding = max(_MIN_ROW_LENGTH - length, 0)
     if padding:
         query, key, value = (torch.nn.functional.pad(t, (0, 0, 0, padding)) for t in (query, key, value))
@@ -235,6 +241,9 @@ def inkling2_relative_flex_attention(
             normalizers.append(aux.lse)
     out = torch.cat(outputs)[:, :, :length]
     lse = torch.cat(normalizers)[:, :, :length]
+    if far_split:
+        out = merge_far_attention(out, lse, query, key, value, sinks.squeeze(-1).float(), scaling, extent)
+        return out.transpose(1, 2).contiguous(), None
     # A query with no key in reach has lse -inf, so a zero share: it attends to the sink alone, as on the eager path.
     sink_share = torch.sigmoid(lse - sinks.squeeze(-1).float())
     out = (out.float() * sink_share.unsqueeze(-1)).to(query.dtype)

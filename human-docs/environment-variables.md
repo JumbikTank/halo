@@ -97,6 +97,8 @@ the default.
   ([Inkling 2](../agent-docs/models/inkling2.md#architecture) ↗).
   - `HALO_INKLING2_COMPILED_LAYERS=0`: the decoder layers run eager.
   - `HALO_INKLING2_RECOMPUTE_BUDGET=0`: every checkpointed layer recomputes.
+  - `HALO_INKLING2_FAR_SPLIT=0`: a full-attention layer's keys past the relative
+    extent stay on FlexAttention instead of FlashAttention 3.
 - **A weight sync that raises naming `HALO_WEIGHT_SYNC_CHUNK_MB`:** set it above the
   held size the message states, as Step-3.7 Flash needs under `fp32_non_ep_params`
   (`1536`).

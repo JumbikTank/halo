@@ -74,10 +74,11 @@ def _packed_positions(documents=DOCUMENTS) -> torch.Tensor:
 
 
 @contextlib.contextmanager
-def kernel_on_cpu(calls: list | None = None):
-    """The kernel on Dynamo's eager backend, which a CPU runs, with FlexAttention's refusal of a CPU backward lifted.
-    ``calls`` receives the ``(queries, keys)`` of each compiled call."""
-    compiled = torch.compile(flex_attention, dynamic=True, backend="aot_eager")
+def kernel_on_cpu(calls: list | None = None, backend: str = "aot_eager"):
+    """The kernel on a Dynamo backend a CPU runs (``aot_eager`` by default), with FlexAttention's refusal of a CPU
+    backward lifted. ``calls`` receives the ``(queries, keys)`` of each compiled call. On the CPU, ``aot_eager`` drops
+    the gradient of a ``score_mod``'s captured tensor that is a view, which the relative logits are; ``eager`` keeps it."""
+    compiled = torch.compile(flex_attention, dynamic=True, backend=backend)
 
     def traced(query, key, value, **kwargs):
         if calls is not None:
