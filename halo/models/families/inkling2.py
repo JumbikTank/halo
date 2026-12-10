@@ -5,19 +5,27 @@ stop at the start of each packed document, and the block and message attention r
 from __future__ import annotations
 
 import functools
+import inspect
 import math
 
 import torch
+import torch._dynamo
 import torch.nn as nn
 import torch.nn.functional as F
 import transformers.models.inkling2.modeling_inkling2 as inkling2_modeling
 import transformers.models.inkling2_loop.modeling_inkling2_loop as inkling2_loop_modeling
 
+from halo.env import env_flag
+from halo.hardware import device_total_bytes
 from halo.models.attention.inkling2_relative_flex import INKLING2_RELATIVE_FLEX
 from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.gradient_checkpointing_plan import CUDA_MEMORY
+from halo.models.introspection.loops import layer_passes
 from halo.models.introspection.param_roles import FP32_INTERLAYER_RESIDUAL_ATTR
+from halo.models.recompute_budget import TrailingRecomputeBudget
 from halo.models.segment_markers import positions_restart
 from halo.models.upstream.upstream_guard import takes_legacy_cache_names, verify_upstream_parameters
+from halo.runtime.ranks import get_global_world_size
 
 # ``Inkling2TopKRouter``'s renormalization floor.
 _TOPK_WEIGHT_NORM_EPS = 1e-20
@@ -31,6 +39,19 @@ UPSTREAM_MESSAGE_ATTENTION_RESIDUAL_FORWARD = inkling2_loop_modeling.Inkling2Loo
 # whether a row restarts.
 _CROSSING_TAPS_ATTR = "_inkling2_crossing_taps"
 _RESTARTS_ATTR = "_inkling2_restarts"
+
+# Decoder layer calls on these devices run compiled (``compiled_forward``); tests widen it to the CPU.
+COMPILED_LAYER_DEVICES = ("cuda",)
+COMPILED_LAYERS_ENV = "HALO_INKLING2_COMPILED_LAYERS"
+COMPILE_BACKEND = "inductor"
+# Graphs one decoder layer class's forward compiles: its layers' variants, in both grad modes.
+_RECOMPILE_LIMIT = 64
+_compiled_forwards: dict = {}
+RECOMPUTE_BUDGET_ENV = "HALO_INKLING2_RECOMPUTE_BUDGET"
+# Where the recompute budget runs, and its memory readings; tests swap in their own.
+RECOMPUTE_BUDGET_DEVICES = ("cuda",)
+RECOMPUTE_MEMORY = CUDA_MEMORY
+_RECOMPUTE_BUDGET_ATTR = "_halo_recompute_budget"
 
 
 def _router_forward(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -52,11 +73,21 @@ def _block_attention_residual_forward(self, block_states, partial_block_states):
     matmuls."""
     stacked_states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
     stacked_states = self.norm(stacked_states)
-    hidden_size = stacked_states.shape[-1]
-    queries = self.query.float().view(-1, hidden_size)
+    queries = self.query.float().view(-1, stacked_states.shape[-1])
+    return _attend_over_blocks(stacked_states, queries).unbind(-2)
+
+
+def _attend_over_blocks(stacked_states: torch.Tensor, queries: torch.Tensor) -> torch.Tensor:
+    """``[..., blocks, hidden]`` normalized states read by ``[queries, hidden]``: ``[..., queries, hidden]``, softmax
+    over the blocks. Compiled, both products are reductions Inductor fuses with the norm, where a matmul over a few
+    blocks and queries runs as a memory-bound gemv and a batched matmul per call."""
+    scale = stacked_states.shape[-1] ** -0.5
+    if torch.compiler.is_compiling():
+        weights = ((stacked_states.unsqueeze(-2) * queries).sum(-1) * scale).softmax(dim=-2)
+        return (weights.unsqueeze(-1) * stacked_states.unsqueeze(-2)).sum(-3)
     # [..., blocks, queries], normalized over the blocks
-    weights = (stacked_states @ queries.T * hidden_size**-0.5).softmax(dim=-2)
-    return (weights.transpose(-1, -2) @ stacked_states).unbind(-2)
+    weights = (stacked_states @ queries.T * scale).softmax(dim=-2)
+    return weights.transpose(-1, -2) @ stacked_states
 
 
 def _gate_projection(linear: nn.Module, inputs: torch.Tensor) -> torch.Tensor:
@@ -80,14 +111,16 @@ def _message_gate_forward(self, hidden_states: torch.Tensor, message: torch.Tens
 def _message_attention_residual_forward(self, block_states, partial_block_states, loop_layer_idx):
     """Inkling-2-Mini's messages: a looped layer's four queries (query, key, value, MLP) attend over the previous
     pass's block states, as :func:`_block_attention_residual_forward`. Upstream hands them to the attention interface,
-    which under ``inkling2_relative_flex`` would run the toolkit kernel on a call that has no heads."""
+    which under ``inkling2_relative_flex`` would run the toolkit kernel on a call that has no heads. The model's loop
+    calls it outside the decoder layers, so it runs compiled on its own where they do."""
+    read = compiled_forward(_message_read) if runs_compiled(block_states) else _message_read
+    return read(self, block_states, partial_block_states, loop_layer_idx)
+
+
+def _message_read(self, block_states, partial_block_states, loop_layer_idx):
     stacked_states = torch.cat([block_states, partial_block_states.unsqueeze(-2)], dim=-2).float()
-    stacked_states = self.norm(stacked_states)
-    hidden_size = stacked_states.shape[-1]
-    queries = self.query[loop_layer_idx].float()
-    # [..., blocks, 4], normalized over the blocks -> [..., 4, hidden]
-    weights = (stacked_states @ queries.T * hidden_size**-0.5).softmax(dim=-2)
-    return weights.transpose(-1, -2) @ stacked_states
+    # [..., blocks, hidden] read by the layer's four queries -> [..., 4, hidden]
+    return _attend_over_blocks(self.norm(stacked_states), self.query[loop_layer_idx].float())
 
 
 def _relative_distance_forward(upstream):
@@ -128,8 +161,13 @@ def _relative_position_bias_forward(upstream):
 
 def _decoder_layer_forward(upstream):
     """Sets what the layer's patched modules read for this call: whether the relative logits stay compact, and on each
-    short convolution the ``position_ids`` of a full-sequence forward (None under a KV cache). Set per layer call, so
-    a gradient-checkpoint recompute, which calls the layer again, sets it too, as does each pass of a looped layer."""
+    short convolution the ``position_ids`` of a full-sequence forward (None under a KV cache) with the taps that cross
+    a document start. Set per layer call, so a gradient-checkpoint recompute, which calls the layer again, sets it too,
+    as does each pass of a looped layer. A full-sequence call on CUDA runs the class's own forward compiled
+    (:func:`compiled_forward`): transformers' wrappers around it (the checkpointing one, inner here, and the cache
+    keyword rename this forward takes itself) are shared by every layer class and would put all of them in one
+    compile cache, keyed on the layer's checkpointing flag."""
+    layer_forward = inspect.unwrap(upstream)
 
     @takes_legacy_cache_names
     @functools.wraps(upstream)
@@ -138,7 +176,9 @@ def _decoder_layer_forward(upstream):
         attention.relative_position_bias.emits_compact_logits = (
             attention.config._attn_implementation == INKLING2_RELATIVE_FLEX
         )
-        positions = kwargs.get("position_ids") if kwargs.get("cache") is None else None
+        uncached = kwargs.get("cache") is None
+        positions = kwargs.get("position_ids") if uncached else None
+        hidden_states = args[0] if args else kwargs["hidden_states"]
         convolutions = (
             attention.k_proj.sconv,
             attention.v_proj.sconv,
@@ -147,13 +187,57 @@ def _decoder_layer_forward(upstream):
         )
         for convolution in convolutions:
             convolution.document_positions = positions
+            # Eager: the taps are a host-side read of position_ids, which a compiled layer cannot trace.
+            convolution.document_taps = _layer_crossing_taps(convolution, hidden_states)
         try:
+            if uncached and runs_compiled(hidden_states):
+                return compiled_forward(layer_forward)(self, *args, **kwargs)
             return upstream(self, *args, **kwargs)
         finally:
             for convolution in convolutions:
                 convolution.document_positions = None
+                convolution.document_taps = ()
 
     return forward
+
+
+def runs_compiled(tensor: torch.Tensor) -> bool:
+    """Whether a full-sequence call on ``tensor`` runs compiled (:func:`compiled_forward`): on CUDA, unless
+    ``HALO_INKLING2_COMPILED_LAYERS=0``."""
+    return tensor.device.type in COMPILED_LAYER_DEVICES and env_flag(COMPILED_LAYERS_ENV, default=True)
+
+
+def compiled_forward(forward):
+    """``forward`` (a decoder layer class's, or the expert activation's) under ``torch.compile``, built once per
+    function. Every module of the class shares its graphs, the parameters passed as inputs; a graph is specialized on
+    what differs between layers (a block boundary, a first pass without messages, grad mode) and each block count
+    after the first runs one dynamic graph. Inside a layer the attention kernel and the routed experts run eager
+    between the graphs (:func:`~halo.models.attention.inkling2_relative_flex.register_inkling2_relative_flex`,
+    ``EPInkling2MoELayer.forward``)."""
+    compiled = _compiled_forwards.get(forward)
+    if compiled is None:
+        # Inductor times a reduction's candidate configs on its first call and keeps the fastest, so each cold compile
+        # can sum in another order; its deterministic mode picks the config by heuristic, for this compile alone.
+        options = {"deterministic": True} if COMPILE_BACKEND == "inductor" else None
+        # A layer's index, read only to pick its cache layer, would otherwise specialize one graph per layer; every
+        # variant above is one cache entry of the forward, past the default limit (8), which would run the rest eager.
+        compiled = torch._dynamo.config.patch(allow_unspec_int_on_nn_module=True, recompile_limit=_RECOMPILE_LIMIT)(
+            torch.compile(forward, backend=COMPILE_BACKEND, options=options)
+        )
+        _compiled_forwards[forward] = compiled
+    return compiled
+
+
+def _causal_conv1d(context: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None) -> torch.Tensor:
+    """``causal_conv1d_fn`` over ``[batch, channels, seq]`` as shifted products, summed in its tap order, which a
+    compiled graph fuses with the convolution's residual instead of calling the extension."""
+    kernel_size, seq_len = weight.shape[-1], context.shape[-1]
+    out = None
+    for tap in range(kernel_size):
+        lag = kernel_size - 1 - tap
+        term = weight[:, tap, None] * F.pad(context, (lag, 0))[..., :seq_len]
+        out = term if out is None else out + term
+    return out if bias is None else out + bias[:, None]
 
 
 def crossing_taps(position_ids: torch.Tensor, kernel_size: int) -> tuple[tuple[int, torch.Tensor], ...]:
@@ -209,8 +293,9 @@ def _short_convolution_forward(upstream):
 
     @takes_legacy_cache_names
     def forward(self, hidden_states, dynamic_input=None, cache=None, conv_mask=None, cache_offset=0, **kwargs):
-        taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
-        if not taps:
+        taps = () if cache is not None else getattr(self, "document_taps", ())
+        traced = cache is None and kwargs.get("seq_idx") is None and torch.compiler.is_compiling()
+        if not taps and not traced:
             return upstream(
                 self,
                 hidden_states,
@@ -224,7 +309,8 @@ def _short_convolution_forward(upstream):
         residual = hidden_states.float()
         context = inkling2_modeling.apply_mask_to_padding_states(residual, conv_mask).transpose(1, 2)
         weight = self.conv1d.weight.squeeze(1)
-        out = inkling2_modeling.causal_conv1d_fn(context, weight, self.conv1d.bias)
+        conv = _causal_conv1d if traced else inkling2_modeling.causal_conv1d_fn
+        out = conv(context, weight, self.conv1d.bias)
         # Output t sums weight[:, K - 1 - lag] * x[t - lag]; remove the terms whose source token is another document's.
         for lag, tokens in taps:
             leaked = weight[:, self.conv_kernel_size - 1 - lag, None] * context[0][:, tokens - lag]
@@ -241,7 +327,7 @@ def _dynamic_short_convolution_forward(upstream):
 
     @takes_legacy_cache_names
     def forward(self, hidden_states, dynamic_input, cache=None, conv_mask=None, cache_offset=0, **kwargs):
-        taps = () if cache is not None else _layer_crossing_taps(self, hidden_states)
+        taps = () if cache is not None else getattr(self, "document_taps", ())
         if not taps:
             return upstream(
                 self,
@@ -323,6 +409,47 @@ def _patch_module(modeling, prefix: str, decoder_layers: tuple[str, ...]) -> Non
     for name in decoder_layers:
         layer = cls(name)
         patch_layer_forward(layer, _decoder_layer_forward(layer.forward))
+    text_model = cls("TextModel")
+    text_model.forward = _text_model_forward(text_model.forward)
+
+
+def _text_model_forward(upstream):
+    """A training forward on CUDA under gradient checkpointing runs its trailing layers unchecked while their
+    activations fit (:class:`~halo.models.recompute_budget.TrailingRecomputeBudget`, one per model), unless
+    ``HALO_INKLING2_RECOMPUTE_BUDGET=0``. The embedding runs here, as upstream would, so its output's gradient, the
+    backward's last, reads the step's peak."""
+
+    @functools.wraps(upstream)
+    def forward(self, input_ids=None, *args, inputs_embeds=None, **kwargs):
+        budget = _recompute_budget(self)
+        if budget is None:
+            return upstream(self, input_ids, *args, inputs_embeds=inputs_embeds, **kwargs)
+        if inputs_embeds is None:
+            inputs_embeds, input_ids = self.embed_tokens(input_ids), None
+        with budget.forward(inputs_embeds.shape[:-1].numel(), inputs_embeds):
+            return upstream(self, input_ids, *args, inputs_embeds=inputs_embeds, **kwargs)
+
+    return forward
+
+
+def _recompute_budget(model) -> TrailingRecomputeBudget | None:
+    """The model's budget on a single-process training forward; ranks of a wider world could each settle on a tail of
+    their own, and an EP rank's peak moves with its routing between steps."""
+    if not (model.training and torch.is_grad_enabled() and env_flag(RECOMPUTE_BUDGET_ENV, default=True)):
+        return None
+    device = model.embed_tokens.weight.device
+    if device.type not in RECOMPUTE_BUDGET_DEVICES or get_global_world_size() > 1:
+        return None
+    layers = list(model.layers)
+    if not any(layer.gradient_checkpointing for layer in layers):
+        return None
+    budget = model.__dict__.get(_RECOMPUTE_BUDGET_ATTR)
+    if budget is None:
+        budget = TrailingRecomputeBudget(
+            layers, list(layer_passes(model.config)), device_total_bytes(str(device)), RECOMPUTE_MEMORY
+        )
+        model.__dict__[_RECOMPUTE_BUDGET_ATTR] = budget
+    return budget
 
 
 def apply_inkling2_patches() -> None:

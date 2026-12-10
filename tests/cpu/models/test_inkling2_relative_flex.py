@@ -74,10 +74,11 @@ def _packed_positions(documents=DOCUMENTS) -> torch.Tensor:
 
 
 @contextlib.contextmanager
-def kernel_on_cpu(calls: list | None = None):
-    """The kernel on Dynamo's eager backend, which a CPU runs, with FlexAttention's refusal of a CPU backward lifted.
-    ``calls`` receives the ``(queries, keys)`` of each compiled call."""
-    compiled = torch.compile(flex_attention, dynamic=True, backend="aot_eager")
+def kernel_on_cpu(calls: list | None = None, backend: str = "aot_eager"):
+    """The kernel on a Dynamo backend a CPU runs (``aot_eager`` by default), with FlexAttention's refusal of a CPU
+    backward lifted. ``calls`` receives the ``(queries, keys)`` of each compiled call. On the CPU, ``aot_eager`` drops
+    the gradient of a ``score_mod``'s captured tensor that is a view, which the relative logits are; ``eager`` keeps it."""
+    compiled = torch.compile(flex_attention, dynamic=True, backend=backend)
 
     def traced(query, key, value, **kwargs):
         if calls is not None:
@@ -186,6 +187,24 @@ def test_a_padded_batch_matches_eager():
     assert len(calls) == 2 * model.config.num_hidden_layers, "one call per row and layer"
     real = attention_mask.bool()
     assert _gap(flex[real], eager[real]) < TOLERANCE
+
+
+def test_a_batch_of_alike_rows_runs_in_one_call_and_matches_eager():
+    """Rows without padding share their documents and window, so one mask covers them and each layer makes one call
+    for the whole batch."""
+    model = _model()
+    input_ids = _ids(model, 3, LENGTH)
+    eager = _logits(model, "eager", input_ids)
+    calls: list = []
+    with kernel_on_cpu(calls):
+        flex = _logits(model, INKLING2_RELATIVE_FLEX, input_ids)
+    assert len(calls) == model.config.num_hidden_layers, "one call per layer"
+    assert _gap(flex, eager) < TOLERANCE
+    (shared,) = kernel._row_block_masks(torch.arange(_MASK_LENGTH).unsqueeze(0), None, 300, 3, _MASK_LENGTH)
+    reference = _dense_reference(torch.arange(_MASK_LENGTH).unsqueeze(0), None, 300, 3, _MASK_LENGTH)
+    assert torch.equal(
+        create_mask(shared.mask_mod, 1, 1, _MASK_LENGTH, _MASK_LENGTH, device="cpu")[0, 0], reference[2]
+    )
 
 
 def test_an_uncached_forward_builds_no_dense_relative_distance():

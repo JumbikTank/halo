@@ -8,7 +8,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 
 import torch
 import torch.utils.checkpoint
@@ -21,9 +21,11 @@ from halo.distributed.parallelism_config import ParallelismConfig
 from halo.hardware import detect_gpu_model
 from halo.models.gradient_checkpointing import in_backward_pass
 from halo.models.gradient_checkpointing_plan import (
+    CUDA_MEMORY,
     PLAN_OFF_REMEDY,
     RUN_PLAN_VERSION,
     GradientCheckpointingPlan,
+    MemoryReader,
     PlanContext,
     StepMemory,
     apply_checkpointing_policy,
@@ -54,32 +56,6 @@ logger = logging.getLogger(__name__)
 MEASURE_STEP = 2
 # Fixed-point scale of a rank's reserved-to-allocated ratio in the int64 world reduction.
 RESERVED_RATIO_SCALE = 10**6
-
-
-@dataclass(frozen=True)
-class MemoryReader:
-    """The probe's readings: host-side allocator stats on CUDA (no device sync), and once per plan the device
-    bytes outside the allocator."""
-
-    allocated: Callable[[], int]
-    peak: Callable[[], int]
-    reserved_peak: Callable[[], int]
-    reset_peak: Callable[[], None]
-    non_torch: Callable[[], int]
-
-
-def _cuda_non_torch_bytes() -> int:
-    free, total = torch.cuda.mem_get_info()
-    return (total - free) - torch.cuda.memory_reserved()
-
-
-CUDA_MEMORY = MemoryReader(
-    torch.cuda.memory_allocated,
-    torch.cuda.max_memory_allocated,
-    torch.cuda.max_memory_reserved,
-    torch.cuda.reset_peak_memory_stats,
-    _cuda_non_torch_bytes,
-)
 
 
 class StepMemoryProbe:

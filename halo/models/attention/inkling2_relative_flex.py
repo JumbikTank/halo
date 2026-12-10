@@ -15,6 +15,8 @@ from torch.nn.attention.flex_attention import AuxRequest, BlockMask, create_bloc
 from transformers.masking_utils import ALL_MASK_ATTENTION_FUNCTIONS, eager_mask, flash_attention_mask
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
+from halo.models.attention.inkling2_far_split import far_split_applies, merge_far_attention
+
 logger = logging.getLogger(__name__)
 
 INKLING2_RELATIVE_FLEX = "inkling2_relative_flex"
@@ -37,13 +39,14 @@ _KERNEL_OPTIONS = {"BLOCK_M1": 32, "BLOCK_N1": 64, "BLOCK_M2": 64, "BLOCK_N2": 3
 
 # FlexAttention's block-sparsity tile.
 _TILE = 128
-# Dynamo specializes an axis of size 1, so every call is one row of more than one tile: a batch runs row by row, and a
-# shorter row is padded to this length.
+# Dynamo specializes an axis of size 1, so every call holds rows of more than one tile, a shorter row padded to this
+# length. A batch whose rows share one mask runs in one call, and any other batch row by row.
 _MIN_ROW_LENGTH = _TILE + 1
 
 # Every call has one shape family per attention signature (heads, widths, relative extent and scaling of the layer; all
 # inputs requiring grad or none), so it compiles twice per signature, a training and a forward-only graph, both at
-# warm-up. Dynamic, so each micro-batch's length reuses the graph.
+# warm-up; a call of several rows is a second family, compiled at its first use. Dynamic, so each micro-batch's length
+# reuses the graph.
 _compiled_flex = torch.compile(flex_attention, dynamic=True)
 # Compiled, the mask function fuses into the block reduction, so no dense ``[q_len, kv_len]`` mask is built.
 _compiled_block_mask = torch.compile(create_block_mask, dynamic=True)
@@ -86,7 +89,8 @@ def _row_block_masks(
     position_ids: torch.Tensor, padding_mask: torch.Tensor | None, window: int | None, batch: int, length: int
 ) -> list[BlockMask]:
     """One mask per batch row, each over ``max(length, _MIN_ROW_LENGTH)`` tokens: a padding token past ``length``
-    reaches itself alone. ``position_ids`` is ``[batch, seq]`` or one ``[1, seq]`` row every batch row shares."""
+    reaches itself alone. ``position_ids`` is ``[batch, seq]`` or one ``[1, seq]`` row every batch row shares. Rows
+    whose documents and padding are all alike share one mask, and the kernel runs them in one call."""
     cache = getattr(position_ids, _BLOCK_MASKS_ATTR, None)
     if cache is None:
         cache = {}
@@ -105,6 +109,9 @@ def _row_block_masks(
         tail = torch.arange(length, _MIN_ROW_LENGTH, device=first.device, dtype=first.dtype)
         first = torch.cat([first, tail.expand(batch, -1)], dim=-1)
         valid = torch.nn.functional.pad(valid, (0, _MIN_ROW_LENGTH - length), value=1)
+    # One host read per forward and window, as the masks are cached for every layer and the recompute.
+    if batch > 1 and bool(((first == first[:1]) & (valid == valid[:1])).all()):
+        first, valid = first[:1], valid[:1]
     # Each row's bounds as tensors of their own: the compiled graph guards on the batch size of a view's base.
     block_masks = [
         _row_block_mask(row_first.clone(), row_valid.clone())
@@ -193,7 +200,11 @@ def inkling2_relative_flex_attention(
         position_ids = torch.arange(length, device=query.device).unsqueeze(0)
     if attention_mask is not None and attention_mask.dim() != 2:
         raise ValueError(f"{INKLING2_RELATIVE_FLEX} takes a 2D padding mask, got shape {tuple(attention_mask.shape)}.")
-    block_masks = _row_block_masks(position_ids, attention_mask, sliding_window, batch, length)
+    # A full-attention layer's keys past the relative extent take no bias: FA3 runs them (inkling2_far_split), and the
+    # kernel here the band within the extent.
+    far_split = sliding_window is None and far_split_applies(query, extent, attention_mask, position_ids)
+    window = extent if far_split else sliding_window
+    block_masks = _row_block_masks(position_ids, attention_mask, window, batch, length)
     padding = max(_MIN_ROW_LENGTH - length, 0)
     if padding:
         query, key, value = (torch.nn.functional.pad(t, (0, 0, 0, padding)) for t in (query, key, value))
@@ -210,14 +221,16 @@ def inkling2_relative_flex_attention(
         query, key, value, position_bias = (
             t if t.requires_grad else t.detach().requires_grad_() for t in (query, key, value, position_bias)
         )
+    # A mask shared by every row (one [1, ...] mask over the batch) runs the whole batch in one call.
+    rows = [slice(None)] if len(block_masks) == 1 else [slice(row, row + 1) for row in range(batch)]
     outputs, normalizers = [], []
     with torch.set_grad_enabled(records_grad), torch.autocast(query.device.type, enabled=False):
-        for row, block_mask in enumerate(block_masks):
+        for rows_slice, block_mask in zip(rows, block_masks, strict=True):
             out, aux = _compiled_flex(
-                query[row : row + 1],
-                key[row : row + 1],
-                value[row : row + 1],
-                score_mod=_relative_score_mod(position_bias[row : row + 1]),
+                query[rows_slice],
+                key[rows_slice],
+                value[rows_slice],
+                score_mod=_relative_score_mod(position_bias[rows_slice]),
                 block_mask=block_mask,
                 scale=scaling,
                 enable_gqa=key.shape[1] != query.shape[1],
@@ -228,6 +241,9 @@ def inkling2_relative_flex_attention(
             normalizers.append(aux.lse)
     out = torch.cat(outputs)[:, :, :length]
     lse = torch.cat(normalizers)[:, :, :length]
+    if far_split:
+        out = merge_far_attention(out, lse, query, key, value, sinks.squeeze(-1).float(), scaling, extent)
+        return out.transpose(1, 2).contiguous(), None
     # A query with no key in reach has lse -inf, so a zero share: it attends to the sink alone, as on the eager path.
     sink_share = torch.sigmoid(lse - sinks.squeeze(-1).float())
     out = (out.float() * sink_share.unsqueeze(-1)).to(query.dtype)
@@ -235,8 +251,13 @@ def inkling2_relative_flex_attention(
 
 
 def register_inkling2_relative_flex() -> str:
+    """Registered behind ``torch.compiler.disable``: a compiled decoder layer
+    (:func:`halo.models.families.inkling2.compiled_forward`) calls it eager, where its block masks are cached
+    on ``position_ids`` and its kernel is compiled on its own."""
     if INKLING2_RELATIVE_FLEX not in ALL_ATTENTION_FUNCTIONS:
-        ALL_ATTENTION_FUNCTIONS.register(INKLING2_RELATIVE_FLEX, inkling2_relative_flex_attention)
+        ALL_ATTENTION_FUNCTIONS.register(
+            INKLING2_RELATIVE_FLEX, torch.compiler.disable(inkling2_relative_flex_attention)
+        )
         ALL_MASK_ATTENTION_FUNCTIONS.register(INKLING2_RELATIVE_FLEX, inkling2_relative_flex_mask)
         logger.info(
             f"Registered attention '{INKLING2_RELATIVE_FLEX}': Inkling 2's relative logits and sinks on compiled "

@@ -23,7 +23,6 @@ from trl import SFTConfig
 from halo.callbacks import gradient_checkpointing_plan as plan_callback
 from halo.callbacks.gradient_checkpointing_plan import (
     GradientCheckpointingPlanCallback,
-    MemoryReader,
     StepMemoryProbe,
     agree_plan,
     build_gradient_checkpointing_plan_callback,
@@ -40,8 +39,10 @@ from halo.entrypoints.script import ScriptContext, configure_balancing_and_build
 from halo.models.gradient_checkpointing import enable_scoped_gradient_checkpointing
 from halo.models.gradient_checkpointing_plan import (
     CHECKPOINTING_OFF,
+    CUDA_MEMORY,
     DENSE_BUDGET_FRACTION,
     GradientCheckpointingPlan,
+    MemoryReader,
     PlanContext,
     StepMemory,
     apply_checkpointing_policy,
@@ -771,7 +772,7 @@ def test_cuda_non_torch_bytes_are_the_device_bytes_the_allocator_does_not_reserv
         mock.patch.object(torch.cuda, "mem_get_info", return_value=(30 * gib, 100 * gib)),
         mock.patch.object(torch.cuda, "memory_reserved", return_value=50 * gib),
     ):
-        assert plan_callback.CUDA_MEMORY.non_torch() == 20 * gib
+        assert CUDA_MEMORY.non_torch() == 20 * gib
 
 
 def _builder_worker(rank: int, out_dir: str, case: str):
@@ -907,9 +908,8 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
         captured.update(packed_rows=kwargs["packed_rows"], multimodal_rows=kwargs["multimodal_rows"])
         raise _Stop
 
-    no_op = {
-        name: mock.DEFAULT
-        for name in (
+    no_op = dict.fromkeys(
+        (
             "reject_multi_document_rows",
             "reject_unsupported_vlm_sft_options",
             "install_resolved_tokenizer",
@@ -917,8 +917,9 @@ def _sft_main_rows(tmp_path, yaml_body: str, *, preprocessed_packed: bool | None
             "apply_vision_options",
             "log_model_info",
             "log_script_dataset_examples",
-        )
-    }
+        ),
+        mock.DEFAULT,
+    )
     data = (dataset["train"], dataset["test"], None, mock.Mock())
     with (
         mock.patch.multiple(module, **no_op),
