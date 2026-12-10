@@ -15,6 +15,7 @@ step's denominator."""
 
 import logging
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from typing import Any, Union
 
 import datasets
@@ -35,6 +36,7 @@ from transformers import (
 )
 from trl.trainer.utils import disable_dropout_in_model, selective_log_softmax
 
+from halo.callbacks.gradient_checkpointing_plan import GradientCheckpointingPlanCallback
 from halo.callbacks.variable_scheduler import VariableSchedulerCallback
 from halo.configs.grpo_offline import OfflineGRPOConfig
 from halo.data.collators.offline_grpo import (
@@ -77,6 +79,7 @@ from halo.trainers.grpo.offline.offline_rules import (
     resolve_pp_max_length,
 )
 from halo.trainers.grpo.offline.pipeline_loss import OfflineGRPOPipelineMixin
+from halo.trainers.grpo.offline.recompute_skip import RecomputeSkip
 from halo.trainers.grpo.offline.reference import OfflineGRPOReferenceMixin
 from halo.trainers.metrics.world_metrics import WorldMetrics
 
@@ -105,6 +108,8 @@ class OfflineGRPOTrainer(
     LOSS_IS_OWN_MEAN = True
     # Why the chunked scorer forwards each training row alone; None forwards a micro-batch's rows as one packed row.
     _packed_rows_reason: str | None = "the packed-rows gate has not run"
+    # The packed scorer's measured recompute skip; None where it does not apply (:meth:`_resolve_recompute_skip`).
+    _recompute_skip: RecomputeSkip | None = None
 
     # Buffered per-sample key → logged sign prefixes (unclamped: negative side only, where it binds).
     _SIGN_METRIC_KEYS = {
@@ -306,6 +311,7 @@ class OfflineGRPOTrainer(
         self._packs_microbatches = self._packed_rows_reason is None
         if self._packs_microbatches and is_global_main_process():
             logger.info("Offline GRPO: scoring each rank's rows as one packed row")
+        self._recompute_skip = self._resolve_recompute_skip()
         self._verify_full_logits_fit(self._loss_logits_width())
         if self._precompute_reference:
             self.train_dataset = self._precompute_reference_logps(self.train_dataset, "training")
@@ -344,14 +350,42 @@ class OfflineGRPOTrainer(
         return batch["completion_attention_mask"].sum(dim=1, dtype=torch.float32)
 
     def training_step(self, model, inputs, num_items_in_batch=None):
-        """Refuses a micro-batch the train loop hands no step share, which would normalize over its own rows alone."""
+        """Refuses a micro-batch the train loop hands no step share, which would normalize over its own rows alone. The
+        first micro-step after the first optimizer step measures the recompute the packed scorer may skip."""
         if num_items_in_batch is None and self._pp_runner is None:
             raise RuntimeError(
                 "OfflineGRPOTrainer received a training micro-batch without its share of the optimizer step's loss "
                 "denominator. Trainer.get_batch_samples computes it through the _get_num_items_in_batch override; "
                 "a transformers release that renames or bypasses that hook needs the override moved with it."
             )
+        skip = self._recompute_skip
+        if skip is not None and skip.wants_measurement(self.state.global_step):
+            with skip.measuring(self.accelerator.unwrap_model(model)):
+                return super().training_step(model, inputs, num_items_in_batch)
         return super().training_step(model, inputs, num_items_in_batch)
+
+    def _resolve_recompute_skip(self) -> RecomputeSkip | None:
+        """The packed scorer's training forward on CUDA, checkpointed per layer by ``gradient_checkpointing``. Refused
+        where another owner moves the layers' flags (the checkpointing plan), activation offload holds the checkpoints
+        on the host, or a compiled model would retrace on every flip."""
+        gc_kwargs = self.args.gradient_checkpointing_kwargs or {}
+        if not (
+            self._packs_microbatches
+            and self.args.gradient_checkpointing
+            and torch.cuda.is_available()
+            and not self.args.torch_compile
+            and not gc_kwargs.get("offload", False)
+            and not any(isinstance(cb, GradientCheckpointingPlanCallback) for cb in self.callback_handler.callbacks)
+        ):
+            return None
+        return RecomputeSkip(expert_parallel=self.parallelism_config.ep_group_size > 1)
+
+    def _packed_forward_scope(self, tokens: int) -> AbstractContextManager:
+        """COLLECTIVE once measured (:meth:`RecomputeSkip.scope`): every rank's packed training forward enters it."""
+        skip = self._recompute_skip
+        if skip is None or not (self.model.training and torch.is_grad_enabled()):
+            return nullcontext()
+        return skip.scope(tokens)
 
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         if return_outputs:
