@@ -1,8 +1,10 @@
 """Toolkit patches for upstream Nemotron-H and its Radio vision tower: the Mamba scan rewritten per group and per
-document, and the two values no serving engine reads the way upstream's trainer does. Idempotent; a moved upstream
-signature fails loud. The composite's head accessors, which change no forward, are set at import."""
+document, on CUDA through FLA's chunked scalar-gated kernel, and the two values no serving engine reads the way
+upstream's trainer does. Idempotent; a moved upstream signature fails loud. The composite's head accessors, which change
+no forward, are set at import."""
 
 import functools
+import itertools
 import logging
 from types import ModuleType
 from typing import NamedTuple
@@ -13,6 +15,7 @@ import torch.nn.functional as F
 import transformers.models.nemotron_h.modeling_nemotron_h as nemotron_modeling
 import transformers.models.nemotron_h_omni.modeling_nemotron_h_omni as omni_modeling
 import transformers.models.radio.modeling_radio as radio_modeling
+from fla.ops.simple_gla import chunk_simple_gla
 from torch import nn
 
 from halo.models.attention.tensor_memo import TensorMemo
@@ -75,6 +78,26 @@ def _resolve_row_layout(seq_idx: torch.Tensor) -> _RowLayout:
 _row_layout = TensorMemo(_resolve_row_layout)
 
 
+class _DocumentBounds(NamedTuple):
+    """Every document's start in the rows flattened row-major, and the end: FLA's ``cu_seqlens``, on the device and on
+    the host, the same two objects for every Mamba layer of a forward and its recompute, so FLA's identity cache
+    derives its chunk indices once."""
+
+    device: torch.Tensor
+    host: torch.Tensor
+
+
+def _resolve_document_bounds(seq_idx: torch.Tensor) -> _DocumentBounds:
+    lengths = [length for row in _row_layout(seq_idx).lengths_per_row for length in row]
+    host = torch.tensor([0, *itertools.accumulate(lengths)], dtype=torch.int32)
+    return _DocumentBounds(host.to(seq_idx.device), host)
+
+
+_document_bounds = TensorMemo(_resolve_document_bounds)
+# The dtype q, k and v reach FLA's kernel in; its dots accumulate in fp32 either way, and the decay stays fp32.
+_FUSED_SCAN_DTYPE = torch.bfloat16
+
+
 def _grouped_chunk_scan(hidden_states, dt, A, B, C, chunk_size, D, dt_bias, initial_states, dt_softplus, dt_limit):
     """Upstream's chunk scan, with the state contractions per group, as a group's heads share B and C and upstream
     copies them per head. Letters as upstream's: batch, chunk, l and s positions in a chunk, head, p head_dim, n state;
@@ -132,6 +155,37 @@ def _grouped_chunk_scan(hidden_states, dt, A, B, C, chunk_size, D, dt_bias, init
     return (output[:, :length] if pad_size > 0 else output), final_state
 
 
+def _fused_chunk_scan(
+    bounds: _DocumentBounds | None, hidden_states, dt, A, B, C, chunk_size, D, dt_bias, dt_softplus, dt_limit
+) -> torch.Tensor:
+    """The scan of :func:`_grouped_chunk_scan` without a cached state, as FLA's scalar-gated linear attention: with
+    ``dA = A dt``, state ``h_t = exp(dA_t) h_{t-1} + B_t (x_t dt_t)`` and ``y_t = C_t h_t + D x_t``, so q is C, k is
+    B (each group's repeated over its heads, as upstream assigns head ``h`` to group ``h // (heads // groups)``), v is
+    ``x dt`` and the gate ``dA``. With ``bounds`` the rows run flattened, each document from a zero state. The chunk
+    grid is FLA's own: the scan's value does not depend on it. Returns fp32, as the eager body does."""
+    del chunk_size
+    batch, length, heads, head_dim = hidden_states.shape
+    heads_per_group = heads // B.shape[2]
+
+    dt = dt + dt_bias.to(dt.dtype)
+    if dt_softplus:
+        dt = F.softplus(dt)
+    dt = torch.clamp(dt, min=dt_limit[0], max=dt_limit[1]).float()
+    hidden_states = hidden_states.float()
+
+    q, k = (part.to(_FUSED_SCAN_DTYPE).repeat_interleave(heads_per_group, dim=2) for part in (C, B))
+    v = (hidden_states * dt[..., None]).to(_FUSED_SCAN_DTYPE)
+    gate = A.to(dt.dtype) * dt
+    if bounds is None:
+        output, _ = chunk_simple_gla(q, k, v, g=gate, scale=1.0)
+    else:
+        q, k, v, gate = (part.reshape(1, batch * length, *part.shape[2:]) for part in (q, k, v, gate))
+        output, _ = chunk_simple_gla(
+            q, k, v, g=gate, scale=1.0, cu_seqlens=bounds.device, cu_seqlens_cpu=bounds.host
+        )
+    return output.float().reshape(batch, length, heads, head_dim) + D[..., None] * hidden_states
+
+
 def _split_documents(tensor: torch.Tensor, lengths_per_row: tuple[tuple[int, ...], ...]) -> list[torch.Tensor]:
     """One split per row, as one slice per document would zero-fill the whole row per document in the backward."""
     return [
@@ -181,7 +235,8 @@ def _document_chunk_scan(
     seq_idx=None,
     **_kwargs,
 ):
-    """Autocast off, as it would run the state contractions of this fp32 body in bf16."""
+    """Autocast off, as it would run the state contractions of this fp32 body in bf16. A CUDA training row, which
+    carries no state in or out, takes FLA's kernel."""
     scan_arguments = {
         "chunk_size": chunk_size,
         "D": D,
@@ -191,12 +246,16 @@ def _document_chunk_scan(
     }
     with torch.autocast(hidden_states.device.type, enabled=False):
         layout = None if seq_idx is None else _row_layout(seq_idx)
-        if layout is not None and sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]:
-            if initial_states is not None or return_final_states:
-                raise ValueError(
-                    "A row holding several documents has no one state to carry through a cache; seq_idx marks "
-                    "training rows, which take none."
-                )
+        documents = layout is not None and sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]
+        if documents and (initial_states is not None or return_final_states):
+            raise ValueError(
+                "A row holding several documents has no one state to carry through a cache; seq_idx marks "
+                "training rows, which take none."
+            )
+        if hidden_states.is_cuda and initial_states is None and not return_final_states:
+            bounds = _document_bounds(seq_idx) if documents else None
+            return _fused_chunk_scan(bounds, hidden_states, dt, A, B, C, **scan_arguments)
+        if documents:
             return _scan_documents(layout, hidden_states, dt, A, B, C, initial_states=None, **scan_arguments)
         output, final_state = _grouped_chunk_scan(
             hidden_states, dt, A, B, C, initial_states=initial_states, **scan_arguments
