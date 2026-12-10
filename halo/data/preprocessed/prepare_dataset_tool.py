@@ -7,8 +7,9 @@ import logging
 import os
 import shutil
 import sys
-from concurrent.futures import Future, ThreadPoolExecutor
+import weakref
 from dataclasses import dataclass, field
+from typing import Any
 
 from accelerate import PartialState
 from datasets import Dataset, DatasetDict
@@ -25,6 +26,7 @@ from halo.data.preprocessed.bulk_text_bake import (
     BULK_MAX_TEXT_BYTES,
     LoadingTokenizer,
     bulk_bake_requested,
+    bulk_encoder_build,
     bulk_text_config_refusal,
     loaded_tokenizer,
 )
@@ -45,6 +47,10 @@ from halo.model_loading.tokenizer_setup import adopt_tokenizer_chat_template, re
 
 logger = logging.getLogger(__name__)
 
+# The tokenizer load_tokenizer returned last, while it is alive: load_input_dataset's default bake tokenizer.
+_last_tokenizer: list[weakref.ref] = []
+# load_input_dataset's default: the tokenizer load_tokenizer returned last.
+_LAST_TOKENIZER = object()
 # CPUs the bake's default worker count leaves to the tool's own process and the host.
 _BAKE_RESERVED_CPUS = 2
 
@@ -96,12 +102,16 @@ def apply_tokenizer_overrides(tokenizer, config: PreprocessingConfig) -> None:
 
 def load_tokenizer(config: PreprocessingConfig) -> PreTrainedTokenizer | LoadingTokenizer:
     """The run's tokenizer. For a bake :func:`bulk_text_config_refusal` admits with a local tokenizer.json, a
-    :class:`LoadingTokenizer`, its load (:func:`load_tokenizer_now`) and gigatoken's encoder of the file both started on
-    threads, so they overlap the input read; ``tokenize_dataset`` takes it."""
+    :class:`LoadingTokenizer`, which ``tokenize_dataset`` takes and loads through transformers only when needed
+    (:func:`load_tokenizer_now`). The tokenizer returned last is the one :func:`load_input_dataset` builds the bulk
+    encoder of by default."""
     tokenizer_file = os.path.join(config.model_name_or_path, "tokenizer.json")
     if bulk_text_config_refusal(config) is None and os.path.isfile(tokenizer_file):
-        return LoadingTokenizer(lambda: load_tokenizer_now(config), tokenizer_file)
-    return load_tokenizer_now(config)
+        tokenizer = LoadingTokenizer(lambda: load_tokenizer_now(config), tokenizer_file)
+    else:
+        tokenizer = load_tokenizer_now(config)
+    _last_tokenizer[:] = [weakref.ref(tokenizer)]
+    return tokenizer
 
 
 def load_tokenizer_now(config: PreprocessingConfig) -> PreTrainedTokenizer:
@@ -139,30 +149,18 @@ def in_memory_input(args: PrepareDatasetArguments) -> str | None:
     return in_memory_parquet_path(args.input, BULK_MAX_TEXT_BYTES)
 
 
-def start_input_read(args: PrepareDatasetArguments, config: PreprocessingConfig) -> Future[Dataset] | None:
-    """:func:`load_input_dataset`'s in-memory read, started on a thread so it overlaps the tokenizer load; None for a
-    dry run, a bake whose config the bulk path refuses, or an input not read into memory."""
-    if args.dry_run or bulk_text_config_refusal(config) is not None:
-        return None
-    path = in_memory_input(args)
-    if path is None:
-        return None
-    executor = ThreadPoolExecutor(1, thread_name_prefix="input-read")
-    read = executor.submit(read_parquet_in_memory, path)
-    executor.shutdown(wait=False)
-    return read
-
-
-def load_input_dataset(args: PrepareDatasetArguments, read: Future[Dataset] | None = None) -> DatasetDict:
+def load_input_dataset(args: PrepareDatasetArguments, tokenizer: Any = _LAST_TOKENIZER) -> DatasetDict:
     """A DatasetDict with a ``train`` split, its test split cut by ``test_size`` when set. An
-    :func:`in_memory_input` is read into memory (:func:`read_parquet_in_memory`), by ``read`` when it was started
-    earlier."""
+    :func:`in_memory_input` is read into memory (:func:`read_parquet_in_memory`), building the bulk encoder of the
+    bake's ``tokenizer`` (:func:`bulk_encoder_build`; by default the one :func:`load_tokenizer` returned last, None for
+    none) while it decodes: gigatoken's build holds the GIL, pyarrow's decode does not."""
     logger.info(f"Loading dataset from {args.input}")
 
-    if read is not None:
-        dataset = DatasetDict({"train": read.result()})
-    elif (path := in_memory_input(args)) is not None:
-        dataset = DatasetDict({"train": read_parquet_in_memory(path)})
+    if (path := in_memory_input(args)) is not None:
+        if tokenizer is _LAST_TOKENIZER:
+            tokenizer = next((alive for ref in _last_tokenizer if (alive := ref()) is not None), None)
+        build = None if tokenizer is None else bulk_encoder_build(tokenizer)
+        dataset = DatasetDict({"train": read_parquet_in_memory(path, build)})
     else:
         dataset = load_dataset_from_source(args.input)
 
@@ -339,8 +337,8 @@ def bake(
 def run_dataset_preparation(args: PrepareDatasetArguments, config: PreprocessingConfig) -> None:
     """Refused under a multi-process launch and while another run bakes the same output; a dry run stops after the
     summary. The destination is checked before the input loads; a local output is baked beside it and swapped in. Under
-    ``HALO_BULK_GIGATOKEN_BAKE``, a bake the bulk raw-text path may take starts its in-memory input read on a thread
-    once the lock is held, overlapping the tokenizer load."""
+    ``HALO_BULK_GIGATOKEN_BAKE``, a bake the bulk raw-text path may take builds its tokenizer's bulk encoder while the
+    input read decodes (:func:`load_input_dataset`)."""
     state = PartialState()
     if state.num_processes > 1:
         # The publish does not coordinate: every rank would push one artifact to one S3 key, directory or Hub repo.
@@ -395,7 +393,6 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
             "and staged output. Wait for it to finish, or bake to another --output."
         )
     with held:
-        read = start_input_read(args, config)
         if output_type == "local":
             staged = stage_local_output(destination, args.overwrite)
         else:
@@ -403,7 +400,9 @@ def run_dataset_preparation(args: PrepareDatasetArguments, config: Preprocessing
         tokenizer_or_processor = (
             load_vlm_processor(config) if config.is_vlm else loaded_tokenizer(load_tokenizer(config))
         )
-        dataset = load_input_dataset(args) if read is None else load_input_dataset(args, read)
+        # The read builds the bulk encoder while it decodes, as under the reference kit's tokenization rows.
+        bulk = not config.is_vlm and bulk_text_config_refusal(config) is None
+        dataset = load_input_dataset(args, tokenizer=tokenizer_or_processor if bulk else None)
         require_declared_columns(dataset, config, args.input)
         try:
             bake(dataset, tokenizer_or_processor, config, staged, scratch)

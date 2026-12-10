@@ -4,7 +4,7 @@ import hashlib
 import os
 import pickle
 import weakref
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 import pyarrow.parquet as pq
 from datasets import Dataset, DatasetDict, Split, concatenate_datasets, load_dataset, load_from_disk
@@ -124,12 +124,12 @@ def in_memory_parquet_path(source: str, max_bytes: int) -> str | None:
     return key if decoded <= max_bytes else None
 
 
-def read_parquet_in_memory(path: str) -> Dataset:
+def read_parquet_in_memory(path: str, while_decoding: Callable[[], object] | None = None) -> Dataset:
     """The local parquet file ``path`` as an in-memory ``train`` split, writing no ``datasets`` cache: rows, columns
     and features as ``load_dataset_from_source`` loads them, a large string column decoded on the CPUs the process may
-    use (:func:`read_table_parallel`). :func:`reload_in_memory_parquet` turns it back into that load for the per-row
-    path."""
-    table = read_table_parallel(path, available_cpu_count())
+    use (:func:`read_table_parallel`, which calls ``while_decoding`` as the decode runs). :func:`reload_in_memory_parquet`
+    turns it back into that load for the per-row path."""
+    table = read_table_parallel(path, available_cpu_count(), while_decoding)
     dataset = Dataset(InMemoryTable(table), split=Split.TRAIN, fingerprint=generate_random_fingerprint())
     _in_memory_parquet_paths[dataset] = path
     return dataset

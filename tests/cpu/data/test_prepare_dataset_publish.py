@@ -74,7 +74,7 @@ def _stub_main(monkeypatch, tmp_path, output: str, preprocess, overwrite: bool =
     monkeypatch.setattr(prepare_dataset_tool, "PartialState", lambda: types.SimpleNamespace(num_processes=1))
     monkeypatch.setattr(prepare_dataset, "parse_args", lambda: (args, config))
     monkeypatch.setattr(prepare_dataset_tool, "load_tokenizer", lambda config: object())
-    monkeypatch.setattr(prepare_dataset_tool, "load_input_dataset", lambda args: DatasetDict())
+    monkeypatch.setattr(prepare_dataset_tool, "load_input_dataset", lambda args, **_: DatasetDict())
     monkeypatch.setattr(prepare_dataset_tool, "require_declared_columns", lambda *a: None)
     monkeypatch.setattr(prepare_dataset_tool, "preprocess_dataset", preprocess)
     monkeypatch.setattr(
@@ -291,7 +291,7 @@ def test_an_existing_remote_output_is_refused_before_the_input_loads(tmp_path, m
     """Checked after the bake, the refusal would cost the whole bake and remove it."""
     _stub_main(monkeypatch, tmp_path, "s3://bucket/ds", _bake_into, overwrite=False)
     monkeypatch.setattr(prepare_dataset_tool, "S3Client", _fake_s3(existing=True)[0])
-    monkeypatch.setattr(prepare_dataset_tool, "load_input_dataset", lambda args: pytest.fail("the input loaded"))
+    monkeypatch.setattr(prepare_dataset_tool, "load_input_dataset", lambda args, **_: pytest.fail("the input loaded"))
     with pytest.raises(FileExistsError, match="s3://bucket/ds.*--overwrite"):
         prepare_dataset.main()
 
