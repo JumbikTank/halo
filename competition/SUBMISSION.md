@@ -19,7 +19,7 @@ The stock raw-text bake tokenizes one document per call in 16 map workers, rebui
 
 - **tokenizer.json checked in a tokenizers-only child while gigatoken encodes.** `load_tokenizer` starts a child process (`python tokenizer_file_check.py`, importing the tokenizers library alone) that loads the model's tokenizer.json and encodes the spot check, and reads the directory's tokenizer_config.json, special_tokens_map.json and config.json to confirm transformers would load the tokenizer as that file alone. Meanwhile the parent builds gigatoken 0.9.0's encoder from the same file and encodes the whole split in one call on its thread pool. The parent's ids stand only when the file checks pass and gigatoken matches the child's ids on every probe; a file check that refuses, or no report within 120 s, loads the tokenizer through transformers as before, and a spot-check difference takes the per-row path. No transformers load is left in the clock on this row.
 - **glibc heap padding.** Until the report, the parent's glibc heap grows 256 MiB at a time and is trimmed only past 1 GiB free (Linux, glibc only), and the child gets the same through glibc's environment variables, so gigatoken's and tokenizers' many grow-and-free cycles stop faulting pages in again.
-- **Parquet read in page windows.** The local sample's large string column is cut into windows of whole pages, each decoded by pyarrow's own reader, on 16 threads; a layout it does not recognize is read by `pq.read_table`. No `datasets` cache is written.
+- **Parquet read in page windows, under the encoder build.** The local sample's large string column is cut into windows of whole pages, each decoded by pyarrow's own reader on its own thread; a layout it does not recognize is read by `pq.read_table`. No `datasets` cache is written. gigatoken's build of the encoder holds the GIL and pyarrow's reader does not, so the read starts one round of windows on all CPUs but two and, once every window has entered the reader, builds the encoder (from tokenizer.json's bytes) while they decode. This happens in the kit's call order and in `prepare_dataset.py`'s own bake alike.
 - **One buffer, closed in numpy.** The text column's chunks are joined in parallel into one buffer, without cast, combine or fill-null copies; rows the stock filter drops (None or empty text) are dropped, EOS is appended and unpacked rows are cut in numpy, at the stock writer's widths (int32 ids, int8 mask).
 - `bfd` packing is an exact replica of TRL's `_pack_bfd(on_seq_length_overflow="truncate")` over the same row blocks, formed after the filter, then one gather; Halo's own writer and metadata stamp the artifact.
 
@@ -27,7 +27,7 @@ The spot check covers the backend probes, every added token in context, 16 of th
 
 ## Result
 
-On the mistral-small-4-tokenization-cpu16 row, on a Modal CPU-only container (no GPU) with 16 pinned CPUs, commit fab3a9e3 raised the rate from 3,601,694.5 to 101,429,301.3 text-tokens/s, a gain of 28.162× (+2716.16%), outside noise. The run used 3 interleaved repeats per side and one discarded warm-up launch per side. The kit's checks (inputs, batch_digests, cold_launches, whole_launch) passed on every repeat: every output row's ids match the base bit for bit. Earlier runs (5c71cf47, 7458e9cd, a4409927, 7346da59) and the a4409927 sweep over all 16 CPU rows are listed in the manifest's `notes`, each with its own directory.
+On the mistral-small-4-tokenization-cpu16 row, on a Modal CPU-only container (no GPU) with 16 pinned CPUs, commit 1e894efa raised the rate from 3,647,239.9 to 131,119,046.8 text-tokens/s, a gain of 35.950× (+3495.02%), outside noise. The run used 3 interleaved repeats per side and one discarded warm-up launch per side. The kit's checks (inputs, batch_digests, cold_launches, whole_launch) passed on every repeat: every output row's ids match the base bit for bit. Earlier runs (fab3a9e3, 5c71cf47, 7458e9cd, a4409927, 7346da59) and the a4409927 sweep over all 16 CPU rows are listed in the manifest's `notes`, each with its own directory.
 
 ## How to reproduce
 
@@ -51,12 +51,15 @@ The commits after a4409927 take ideas from public entries we read (credited in `
 
 fab3a9e3's file checks follow himanshu748's validation of a tokenizer directory before trusting tokenizer.json alone (https://github.com/himanshu748/halo/tree/527c897a87a7cfdc9775452a8e4f2d2d1cff8217, in `builds_on`): refusing an added_tokens.json or tokenizer.model, an `auto_map`, a model type transformers maps to its own class, tokenizer_config.json keys outside a fixed list, and named special tokens tokenizer.json lacks. Our implementation is our own, runs the spot check in a tokenizers-only child, and keeps the stock gigatoken wheel.
 
+The decode under the encoder build takes raunak2007's one decode window per CPU, with one CPU left to the encoder build (https://github.com/raunak2007/halo/tree/7e8069d6e57643e48f1d0d28446cb5d9d8a0864e, in `builds_on`), found by our comparison study of the leading entries; our implementation is our own and builds the stock gigatoken wheel's encoder under the GIL-free pyarrow decode.
+
 ## Limits
 
 - Opt-in: without `HALO_BULK_GIGATOKEN_BAKE=1` every bake takes the stock per-row path.
 - The bulk path runs only for configurations it replicates (raw-text, unpacked or bfd, one rank, a byte-level or byte-fallback BPE tokenizer gigatoken 0.9.0 loads, a split under 4 GiB, among others); anything else, and any spot-check difference, falls back to the stock path with a WARNING.
 - Trust model: with a local tokenizer.json, the bulk ids rest on file checks that transformers would load the tokenizer as that file alone and on a spot check against the tokenizers library's encode, not on a transformers load. Any file check that refuses, or no report within 120 s, loads the tokenizer through transformers as before. The checks' fixed list of tokenizer_config.json keys could go stale with a later transformers.
 - glibc's heap padding changes allocator settings for the process (Linux with glibc only).
+- The decode runs under the encoder build in the kit's call order and in `prepare_dataset.py` alike; a window that has not started decoding when the build begins decodes after it, slower but with the same ids.
 - Exactness is shown on the pinned 100,000 rows for Mistral Small 4's tokenizer and by tests, and the kit's batch_digests matched the base on every repeat; documents outside the per-run spot check are not compared.
 
 The full list, with each condition and fallback, is the manifest's `limitations`.
