@@ -8,6 +8,7 @@ import triton
 from fla import backends as fla_backends
 
 from halo.kernels.fla_launch import apply_fla_launch_options, warm_fla_l2norm
+from halo.kernels.fla_sm100_guard import install_fla_sm100_autotune_guard
 from halo.kernels.gated_delta_backward import uses_torch_gated_backward
 from halo.log import warn_once
 from halo.model_loading.buffer_repair import apply_buffer_repairs, is_lightning_attention
@@ -134,6 +135,7 @@ def finalize_loaded_model(
     _retie_shared_weights(model)
     _warn_on_idle_mtp_tail(model)
     apply_fla_launch_options()
+    install_fla_sm100_autotune_guard()
     _warn_on_torch_gated_backward(model)
     attach_external_tables(model, weights_dir, checkpoint_name)
     warm_registered_kernels(model)
