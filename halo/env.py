@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Readers for the toolkit's env knobs (``HALO_``/``DIST_``/``VLLM_``/``SGLANG_``/``NVLINK_``); launcher, HF and OS
 variables are read raw at their owner. Also the scoped pin of a variable a library reads at each call. The body is
 stdlib-only, but importing it runs ``halo/__init__.py``."""

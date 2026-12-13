@@ -1,5 +1,7 @@
 # Environment variables
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Most runs set only the paths and secrets below; the image already sets the
 tricky ones. Every toolkit variable, with its default, is in the
 [Configuration Reference](../agent-docs/reference/configuration-reference.md#environment-variables) ↗.

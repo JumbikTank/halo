@@ -1,3 +1,5 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
+# Scoped checkpoint restoration adapted from Droptops/halo, fa9ef5eac90c31c2d958f076e59c2692f5b24df2.
 """The gradient-checkpointing plan: which text decoder layers a run checkpoints, chosen from one fully checkpointed
 step. Policies replay the same forward, so losses and gradients match full checkpointing on deterministic kernels."""
 

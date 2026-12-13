@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The rank-uniform environment check is one seam, run early, covering the TP and QLoRA sweeps too. A world
 collective after the load is the first a straggler can miss, blaming the env check."""
 

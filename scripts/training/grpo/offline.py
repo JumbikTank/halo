@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Distributed offline GRPO: group-relative policy optimization over pre-computed completions and rewards."""
 
 from functools import partial

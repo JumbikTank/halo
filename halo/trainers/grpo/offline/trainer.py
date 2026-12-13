@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 # Copyright 2024 White Circle
 #
 # Licensed under the Halo License (the "License"): the Apache License, Version 2.0
