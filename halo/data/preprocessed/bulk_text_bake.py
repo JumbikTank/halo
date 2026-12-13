@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pyarrow as pa
+import pyarrow.compute as pc
 from datasets import Dataset
 from datasets.fingerprint import generate_random_fingerprint
 from datasets.table import InMemoryTable
@@ -53,6 +54,9 @@ _CHECKED_DOCUMENTS = 16
 _CHECKED_DOCUMENT_MAX_BYTES = 1 << 15
 # The longest kept document up to this size is checked too, so a long document is never left out of the check.
 _LONGEST_CHECKED_DOCUMENT_BYTES = 1 << 18
+# RE2 covers the older Unicode table. Also probe the assigned Ll -> Lo change in Unicode 17:
+# both encoders split on letter subclasses, so it can change a merge even in a later character.
+_UNICODE_DRIFT = r"[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{C}]|\x{0295}"
 # A list column's chunk holds at most this many values, so its int32 offsets cannot overflow.
 _MAX_CHUNK_VALUES = (1 << 31) - 1
 
@@ -195,17 +199,25 @@ def _encoded_lists(encoded: Any) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _encoder_divergence(
-    encoder: Any, tokenizer: Any, texts: pa.Array, offsets: np.ndarray, keep: np.ndarray
+    encoder: Any, tokenizer: Any, texts: pa.Array, offsets: np.ndarray, keep: np.ndarray, threads: int
 ) -> str | None:
     """Where transformers' own call and ``encoder`` give different ids on the backend probes, every added token in
-    context, a spread of the kept documents and the longest kept one up to a size bound (``offsets`` their byte
-    offsets), or None. A spot check: documents outside it are not compared."""
+    context, a spread of kept documents, the longest within the byte budget and all with Unicode category drift.
+    Documents outside this set are not compared."""
     sizes = np.diff(offsets)
     candidates = np.flatnonzero(keep & (sizes <= _CHECKED_DOCUMENT_MAX_BYTES))
     picked = candidates[np.linspace(0, len(candidates) - 1, min(_CHECKED_DOCUMENTS, len(candidates)), dtype=np.int64)]
     bounded = np.flatnonzero(keep & (sizes <= _LONGEST_CHECKED_DOCUMENT_BYTES))
     if len(bounded):
         picked = np.append(picked, bounded[np.argmax(sizes[bounded])])
+    drift = np.empty(len(texts), dtype=bool)
+
+    def match(start: int, end: int) -> None:
+        found = pc.match_substring_regex(texts.slice(start, end - start), _UNICODE_DRIFT)
+        drift[start:end] = found.to_numpy(zero_copy_only=False)
+
+    _parallel(match, len(texts), threads)
+    picked = np.append(picked, np.flatnonzero(drift & keep))
     added = [token.content for token in tokenizer.added_tokens_decoder.values()]
     probes = [
         *equivalence_probes(tokenizer),
@@ -271,7 +283,10 @@ def _list_column(offsets: np.ndarray, values: np.ndarray, value_type: pa.DataTyp
     """A list column over int64 ``offsets`` into ``values``, chunked so each chunk's int32 offsets hold."""
     starts = [0]
     while offsets[-1] - offsets[starts[-1]] > _MAX_CHUNK_VALUES:
-        starts.append(int(np.searchsorted(offsets, offsets[starts[-1]] + _MAX_CHUNK_VALUES, side="right")) - 1)
+        end = int(np.searchsorted(offsets, offsets[starts[-1]] + _MAX_CHUNK_VALUES, side="right")) - 1
+        if end == starts[-1]:
+            raise OverflowError(f"Row {end} exceeds the Arrow list limit of {_MAX_CHUNK_VALUES} values")
+        starts.append(end)
     starts.append(len(offsets) - 1)
     chunks = []
     for start, end in pairwise(starts):
@@ -304,9 +319,11 @@ def encode_documents(
         texts = texts.fill_null("")
     text_offsets = _string_offsets(texts)
     keep &= np.diff(text_offsets) > 0
-    if keep.any() and (divergence := _encoder_divergence(encoder, tokenizer, texts, text_offsets, keep)) is not None:
-        _warn_row_by_row(split_name, divergence)
-        return None
+    if keep.any():
+        divergence = _encoder_divergence(encoder, tokenizer, texts, text_offsets, keep, threads)
+        if divergence is not None:
+            _warn_row_by_row(split_name, divergence)
+            return None
     offsets, ids = _encoded_lists(encoder.encode_batch(_strings(texts, text_offsets)))
     eos = tokenizer.eos_token_id if config.append_eos else None
     widest = max(encoder.vocab_size - 1, eos or 0)

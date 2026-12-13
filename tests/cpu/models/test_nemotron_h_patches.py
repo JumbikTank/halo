@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Nemotron-H's Mamba scan against upstream's and against each document run alone, and the values upstream's trainer
 reads differently from the release and both engines. ``in_proj`` is scaled up where a row must cross: at stock init a
 crossed boundary moves the logits by rounding alone."""

@@ -1,5 +1,7 @@
 # Troubleshooting
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 A lookup from symptom to fix for OOM, NCCL hangs, DeepEP faults, parallelism-config rejections, NaN loss, and
 attention-backend mismatches. Run `/debug` to route a live symptom to the exact helper.
 A step that is slow rather than broken is a bottleneck question: read power, utilization and the SM clock together

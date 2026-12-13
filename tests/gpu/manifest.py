@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Launch spec per GPU test script, keyed by path under ``tests/gpu/``; ``conftest.py`` makes one pytest node per row.
 
 A script missing here fails collection. A spec's markers are the union over its rows, so ``-m "gpu and cp"`` also

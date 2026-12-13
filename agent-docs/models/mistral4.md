@@ -1,5 +1,7 @@
 # Mistral4 (text backbone of Mistral Small 4)
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 `Mistral4ForCausalLM` is the text side of `Mistral3ForConditionalGeneration`, the language model in `mistralai/Mistral-Small-4-*` and in any other `mistral3` VLM with a `mistral4` text tower. It follows DeepSeek-V3: softmax + group-topk routing with an always-on shared expert, MLA (multi-head latent attention) with the llama-4 logarithmic query scale, and YaRN RoPE.
 
 A `mistral3` checkpoint whose tower is dense is no Mistral 4: [Ministral 3](ministral3.md) and Devstral Small 2 wrap `ministral3`, Mistral Small 3.x wraps `mistral`. `find_moe_family_spec_for_config` and `ep_layer_classes_for_config` resolve the family through the text tower, so such a tower gets no family and no EP layer, and `quantize_to_lowp` exports it as dense. The `mistral3` spelling stays on this spec for the lookups that read a checkpoint's root type alone (the sharded EP save, `merge_ep_shards`, the expert-adapter streaming merge), which Mistral Small 4 needs.

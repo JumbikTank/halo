@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Scripts with padded batches request the padded-workload backend: nothing on Blackwell (FA4 outruns SDPA) except a
 remote-code or softcapped checkpoint, ``sdpa`` elsewhere. With live sinks the resolver refuses a sink-dropping
 impl, so ``default_padded_attn_implementation`` drops the default."""

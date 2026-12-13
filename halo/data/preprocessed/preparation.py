@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Offline dataset preparation: tokenize, optionally pack, then save or shard the artifact beside its stamp."""
 
 import logging

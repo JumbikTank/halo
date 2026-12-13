@@ -1,5 +1,7 @@
 # SFT Dataset Pre-Processing
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 `scripts/before_training/prepare_dataset.py` converts raw conversation data into tokenized, optionally packed and sharded datasets ready for training. The SFT script `scripts/training/sft.py` (text or VLM, auto-detected) detects a pre-processed dataset via its `metadata.json` and skips tokenization, cutting startup latency on large runs.
 
 Only SFT (text and VLM) supports offline pre-processing. DPO, SMPO, GRPO, and Classification use

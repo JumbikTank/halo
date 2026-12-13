@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Offline GRPO's construction refusals, run before the trainer loads its model or tokenizes its data, and the gate of
 its packed chunked scorer."""
 

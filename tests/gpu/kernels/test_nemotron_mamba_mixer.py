@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Nemotron-H's Mamba block at the release's shape on the CUDA conv kernel and FLA's scan, whose packed path and
 recompute only run here: documents equal themselves alone, each GC mode equals no GC, the grouped body equals
 upstream's, FLA's scan tracks it, and the recompute stays under its per-token memory bar."""

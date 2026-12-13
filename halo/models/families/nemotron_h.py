@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Toolkit patches for upstream Nemotron-H and its Radio vision tower: the Mamba scan rewritten per group and per
 document, on CUDA through FLA's chunked scalar-gated kernel, and the two values no serving engine reads the way
 upstream's trainer does. Idempotent; a moved upstream signature fails loud. The composite's head accessors, which change

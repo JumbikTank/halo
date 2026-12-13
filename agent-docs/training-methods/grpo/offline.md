@@ -1,5 +1,7 @@
 # Offline GRPO
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Offline GRPO trains on pre-collected, off-policy data: several completions per prompt, each with a pre-computed reward. Trainer `OfflineGRPOTrainer`, script `scripts/training/grpo/offline.py`, config `OfflineGRPOConfig` ([field reference](../../reference/configuration-reference.md#offlinegrpoconfig)).
 
 - **Models:** decoder-only, text-only. An encoder-decoder model is refused at construction, and the script refuses an image column.

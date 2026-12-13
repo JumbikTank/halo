@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The post-load finalization every load path runs once weights sit on their final device."""
 
 import logging
