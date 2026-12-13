@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``prepare_dataset.py`` publishing and defaults. ``metadata.json`` is the completion marker, so the local path
 bakes into a sibling and swaps it in, and the Hub path clears it first and uploads it last. A remote output is checked
 before the input loads and outlives a failed upload; one output takes one bake at a time. CLI defaults match

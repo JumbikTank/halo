@@ -1,5 +1,7 @@
 # Configuration Reference
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Every training script takes a YAML config file as its first positional argument. Config classes extend HuggingFace `TrainingArguments`, so all its parameters (learning rate, batch size, scheduler, …) are valid everywhere. A command-line override wins over the YAML, and every config is built from the merged values ([CLI overrides](#cli-overrides)):
 
 ```bash

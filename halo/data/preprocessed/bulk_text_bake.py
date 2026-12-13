@@ -84,9 +84,9 @@ _INERT_CONFIG_KEYS = frozenset(
 _BACKEND_CLASSES = ("TokenizersBackend", "PreTrainedTokenizerFast")
 _NOT_GIGATOKEN_FAMILY = "gigatoken encodes byte-level BPE and byte-fallback BPE models only"
 _SPECIAL_TOKEN_KEYS = ("bos_token", "eos_token", "unk_token", "sep_token", "pad_token", "cls_token", "mask_token")
-# A code point RE2's Unicode tables (pyarrow's) leave unassigned, as they do every letter and mark of Unicode 16 and
-# 17, which gigatoken 0.9.0 and tokenizers 0.23.1 can split apart: every kept document holding one is checked too.
-_UNASSIGNED = r"[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{C}]"
+# Check code points RE2 leaves unassigned and U+0295, reclassified from Ll to Lo in Unicode 17. The latter can
+# change a case-sensitive split even several letters later, allowing a byte-level merge across the old boundary.
+_UNICODE_DRIFT = r"[^\p{L}\p{M}\p{N}\p{P}\p{S}\p{Z}\p{C}]|\x{0295}"
 # A list column's chunk holds at most this many values, so its int32 offsets cannot overflow.
 _MAX_CHUNK_VALUES = (1 << 31) - 1
 # glibc's mallopt M_TRIM_THRESHOLD and M_TOP_PAD: (option, padded, glibc's default).
@@ -219,8 +219,12 @@ class LoadingTokenizer:
         assert self._sent is not None
         self._sent.join()
         _pad_glibc_heap(False)
+        # The child checked only the first split. Later splits need their own probes against the live tokenizer.
+        output, self._output = self._output, None
+        if output is None:
+            return {"refusal": "the file check already served another split"}
         try:
-            checked = pickle.loads(self._output)
+            checked = pickle.loads(output)
         except (pickle.UnpicklingError, EOFError):
             return {"refusal": f"tokenizer_file_check.py exited {self._process.returncode} with no report"}
         refusal = self._refusal or _checked_file_refusal(self._declared, checked)
@@ -267,8 +271,9 @@ def _files_refusal(directory: str) -> tuple[str | None, dict]:
     tokenizer.model; a tokenizer_config.json missing, naming a class other than TokenizersBackend (or its
     PreTrainedTokenizerFast alias), setting fix_mistral_regex or split_special_tokens, or any key outside
     :data:`_INERT_CONFIG_KEYS`; a config.json with an ``auto_map`` or a model type transformers maps to another
-    tokenizer class; EOS named differently in special_tokens_map.json and tokenizer_config.json."""
-    if {"added_tokens.json", "tokenizer.model"} & set(os.listdir(directory)):
+    tokenizer class; a legacy special-token merge or extra tokens redefining built-in names."""
+    files = os.listdir(directory)
+    if "added_tokens.json" in files or "tokenizer.model" in files:
         return "the directory holds an added_tokens.json or tokenizer.model", {}
     config, model = _json_file(directory, "tokenizer_config.json"), _json_file(directory, "config.json") or {}
     if not isinstance(config, dict) or not isinstance(model, dict):
@@ -281,25 +286,26 @@ def _files_refusal(directory: str) -> tuple[str | None, dict]:
         return "split_special_tokens or an auto_map", {}
     if TOKENIZER_MAPPING_NAMES.get(model.get("model_type")) not in (None, *_BACKEND_CLASSES):
         return f"transformers maps model type {model.get('model_type')!r} to its own tokenizer class", {}
-    declared = [config, _json_file(directory, "special_tokens_map.json") or {}]
-    specials = [value for source in declared for value in _named_tokens(source)]
-    eos = {_content(source["eos_token"]) for source in declared if source.get("eos_token")}
-    if len(eos) > 1:
-        return f"special_tokens_map.json and tokenizer_config.json name different EOS tokens {sorted(eos)}", {}
+    # Transformers ignores the sidecar when the decoder key exists (even if empty).
+    # Otherwise let its legacy merge resolve overrides, including an explicitly cleared EOS.
+    if "added_tokens_decoder" not in config and "special_tokens_map.json" in files:
+        return "transformers merges special_tokens_map.json", {}
+    if config.get("extra_special_tokens") and config.get("additional_special_tokens"):
+        return "both legacy and current extra special tokens", {}
+    extra = config.get("extra_special_tokens") or config.get("additional_special_tokens") or ()
+    if isinstance(extra, dict):
+        if not extra.keys().isdisjoint(_SPECIAL_TOKEN_KEYS):
+            return "named extra tokens redefine built-in special tokens", {}
+        extra = extra.values()
+    specials = [_content(config[key]) for key in _SPECIAL_TOKEN_KEYS if config.get(key)]
+    specials.extend(_content(token) for token in extra)
     decoder = {int(index): token for index, token in (config.get("added_tokens_decoder") or {}).items()}
-    return None, {"eos": next(iter(eos), None), "specials": specials, "decoder": decoder}
+    eos = _content(config["eos_token"]) if config.get("eos_token") else None
+    return None, {"eos": eos, "specials": specials, "decoder": decoder}
 
 
 def _content(token: Any) -> str:
     return token["content"] if isinstance(token, dict) else token
-
-
-def _named_tokens(source: dict) -> list[str]:
-    """The special tokens a tokenizer_config.json or special_tokens_map.json names, which transformers adds."""
-    extra = source.get("extra_special_tokens") or []
-    extra = list(extra.values()) if isinstance(extra, dict) else list(extra)
-    named = [source[key] for key in _SPECIAL_TOKEN_KEYS if source.get(key)]
-    return [_content(token) for token in [*named, *extra, *(source.get("additional_special_tokens") or [])]]
 
 
 def _checked_file_refusal(declared: dict, checked: dict) -> str | None:
@@ -376,8 +382,13 @@ def build_bulk_encoder(tokenizer: Any) -> Any:
 def _text_column(dataset: Dataset, text_field: str, threads: int) -> tuple[pa.Array, np.ndarray]:
     """``text_field`` as one ``large_string`` array over one data buffer (a ``string`` column's chunks cannot join past
     2 GiB of text) and its rows' int64 byte offsets: several chunks' bytes are copied together on ``threads``
-    threads, a single chunk's taken in place. A null row is left as its bytes, empty as Arrow writes it."""
-    chunks = [chunk for chunk in dataset.data.column(text_field).chunks if len(chunk)]
+    threads. A single null-free chunk is taken in place."""
+    # A null slot may span arbitrary bytes, including invalid UTF-8. Empty it before discarding the validity bitmap.
+    chunks = [
+        chunk.fill_null("") if chunk.null_count else chunk
+        for chunk in dataset.data.column(text_field).chunks
+        if len(chunk)
+    ]
     bounds = [_string_offsets(chunk) for chunk in chunks]
     rows = np.cumsum([0, *(len(chunk) for chunk in chunks)])
     starts = np.cumsum([0, *(int(bound[-1] - bound[0]) for bound in bounds)])
@@ -432,7 +443,7 @@ def _encoded_lists(encoded: Any) -> tuple[np.ndarray, np.ndarray]:
 
 def _spot_documents(texts: pa.Array, offsets: np.ndarray, keep: np.ndarray, threads: int) -> list[str]:
     """The spot check's documents: a spread of the kept ones, the longest kept one up to a size bound (``offsets``
-    their byte offsets), and every kept one holding a code point newer than RE2's Unicode tables (:data:`_UNASSIGNED`,
+    their byte offsets), and every kept one holding a code point whose class can differ (:data:`_UNICODE_DRIFT`,
     matched on ``threads`` threads). Documents outside it are not compared."""
     sizes = np.diff(offsets)
     candidates = np.flatnonzero(keep & (sizes <= _CHECKED_DOCUMENT_MAX_BYTES))
@@ -440,14 +451,14 @@ def _spot_documents(texts: pa.Array, offsets: np.ndarray, keep: np.ndarray, thre
     bounded = np.flatnonzero(keep & (sizes <= _LONGEST_CHECKED_DOCUMENT_BYTES))
     if len(bounded):
         picked = np.append(picked, bounded[np.argmax(sizes[bounded])])
-    unassigned = np.zeros(len(texts), dtype=bool)
+    sensitive = np.zeros(len(texts), dtype=bool)
 
     def match(start: int, end: int) -> None:
-        found = pc.match_substring_regex(texts.slice(start, end - start), _UNASSIGNED)
-        unassigned[start:end] = found.to_numpy(zero_copy_only=False)
+        found = pc.match_substring_regex(texts.slice(start, end - start), _UNICODE_DRIFT)
+        sensitive[start:end] = found.to_numpy(zero_copy_only=False)
 
     _parallel(match, len(texts), threads)
-    picked = np.append(picked, np.flatnonzero(unassigned & keep))
+    picked = np.append(picked, np.flatnonzero(sensitive & keep))
     return texts.take(pa.array(picked, type=pa.int64())).to_pylist()
 
 
@@ -547,7 +558,10 @@ def _list_column(offsets: np.ndarray, values: np.ndarray, value_type: pa.DataTyp
     """A list column over int64 ``offsets`` into ``values``, chunked so each chunk's int32 offsets hold."""
     starts = [0]
     while offsets[-1] - offsets[starts[-1]] > _MAX_CHUNK_VALUES:
-        starts.append(int(np.searchsorted(offsets, offsets[starts[-1]] + _MAX_CHUNK_VALUES, side="right")) - 1)
+        end = int(np.searchsorted(offsets, offsets[starts[-1]] + _MAX_CHUNK_VALUES, side="right")) - 1
+        if end == starts[-1]:
+            raise OverflowError(f"Row {end} exceeds the Arrow list limit of {_MAX_CHUNK_VALUES} values")
+        starts.append(end)
     starts.append(len(offsets) - 1)
     chunks = []
     for start, end in pairwise(starts):
@@ -579,10 +593,8 @@ def encode_documents(
             return np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int32)
         _warn_row_by_row(split_name, refusal)
         return None
-    column = dataset.data.column(config.text_field)
-    keep = ~column.is_null().to_numpy(zero_copy_only=False) if column.null_count else np.ones(rows, dtype=bool)
     texts, text_offsets = _text_column(dataset, config.text_field, threads)
-    keep &= np.diff(text_offsets) > 0
+    keep = text_offsets[1:] > text_offsets[:-1]
     documents = _spot_documents(texts, text_offsets, keep, threads)
     if isinstance(tokenizer, LoadingTokenizer) and encoder is tokenizer.file_encoder():
         tokenizer.send(documents)

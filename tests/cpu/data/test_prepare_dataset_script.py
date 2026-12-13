@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``prepare_dataset.py`` runs the invocations the docs publish and fails fast when it cannot, through the real
 ``main()`` in a fresh subprocess so the accelerate singleton starts unset. A ``--num_shards N`` publish must be
 what the sharded loader hands ``N`` DP ranks, every row exactly once."""
