@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Pluggable text→ids backend for dataset tokenization: ``hf`` (default), or ``gigatoken`` (optional extra), a proxy
 encoding through gigatoken's Rust encoder after verifying on a probe set that both produce identical ids."""
 

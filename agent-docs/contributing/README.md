@@ -1,5 +1,7 @@
 # Contributing
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Every command has a `make` target, and the Docker invocation lives once in the `Makefile` (`make help`
 lists the targets). The CI test tiers call the same targets.
 

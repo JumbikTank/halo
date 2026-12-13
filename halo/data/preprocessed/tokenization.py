@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Offline tokenization of a corpus: text and VLM rows to input_ids, attention_mask and baked labels."""
 
 import functools

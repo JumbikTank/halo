@@ -1,5 +1,7 @@
 # Inkling 2
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Thinking Machines' `Inkling2ForConditionalGeneration` (`thinkingmachines/Inkling-2-Small`, NVFP4 experts; `-MXFP8`, MXFP8 experts) is a multimodal MoE. Its text tower routes each of its 48 layers to 384 experts with top-8 selection and no shared expert, at hidden 4608.
 
 The hub ships no bf16 release. Its `config.json` declares `quant_method: modelopt`, which transformers 5.24 cannot load, so the release trains only through [frozen quantized experts](#frozen-quantized-experts): LoRA over the shipped NVFP4/MXFP8 experts under EP ≥ 2. Without the option `reject_unsupported_model` refuses it off `config.json`, before the process groups.

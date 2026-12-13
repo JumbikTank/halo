@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``gradient_checkpointing_plan: auto``: measure one fully checkpointed step, agree a lighter policy across the world,
 apply it from the next step, and record it in ``output_dir``, whose unfinished plan floors the next run's."""
 

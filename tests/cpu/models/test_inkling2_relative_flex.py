@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``inkling2_relative_flex`` off CUDA: its block mask against the dense mask it stands for, its logits against the
 eager path on padded and packed rows, KV-cache decoding, the warm-up's coverage of the first training and scoring
 rows, the family's short convolutions on packed rows, and the resolver's choice of the kernel."""

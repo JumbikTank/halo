@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The gradient-checkpointing plan: which text decoder layers a run checkpoints, chosen from one fully checkpointed
 step. Policies replay the same forward, so losses and gradients match full checkpointing on deterministic kernels."""
 
