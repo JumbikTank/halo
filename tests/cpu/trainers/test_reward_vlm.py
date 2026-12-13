@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Vision-language Bradley-Terry reward modeling.
 A text recipe on a multimodal checkpoint gets a plain tokenizer; a run with image data loads an ``AutoProcessor``."""
 

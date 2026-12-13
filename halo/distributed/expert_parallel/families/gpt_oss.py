@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """EP layer for GptOss MoE (interleaved fused experts with bias)."""
 
 from __future__ import annotations

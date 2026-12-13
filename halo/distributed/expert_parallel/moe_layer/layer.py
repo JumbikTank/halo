@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``EPMoELayerBase``, the base of every family's EP layer: construction, the dispatch -> expert compute -> combine
 forward and the expert-parameter views; the rest are mixins."""
 
