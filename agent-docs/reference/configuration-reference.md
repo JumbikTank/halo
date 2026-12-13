@@ -1,5 +1,7 @@
 # Configuration Reference
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Every training script takes a YAML config file as its first positional argument. Config classes extend HuggingFace `TrainingArguments`, so all its parameters (learning rate, batch size, scheduler, …) are valid everywhere. A command-line override wins over the YAML, and every config is built from the merged values ([CLI overrides](#cli-overrides)):
 
 ```bash
@@ -87,7 +89,7 @@ Every standard training script inherits these from `CommonScriptArguments`; `con
 
 | `optim` | Optimizer | Notes |
 |---|---|---|
-| `adamw_torch_fused` (HF default) / `adamw_torch` | AdamW, or **AdamWBF16** when auto-enabled | With `bf16: true` this resolves to [AdamWBF16](../optimization/bf16-optimizer.md) (6 B/param, stochastic rounding) everywhere except an accelerate-managed DDP launch, which is outside the validated SR matrix — set `bf16_optimizer: true` to opt in there. Mixed dtypes are handled internally: bf16 params take the SR kernel, fp32 params (`fp32_router`, `fp32_experts`, `fp32_non_ep_params`) take standard in-place AdamW. |
+| `adamw_torch_fused` (HF default) / `adamw_torch` | AdamW, or **AdamWBF16** when auto-enabled | With `bf16: true` this resolves to [AdamWBF16](../optimization/bf16-optimizer.md) (6 B/param, stochastic rounding) everywhere except an accelerate-managed DDP launch, which is outside the validated SR matrix — set `bf16_optimizer: true` to opt in there. Mixed dtypes are handled internally: bf16 params take the SR kernel, fp32 params (`fp32_router`, `fp32_experts`, `fp32_non_ep_params`) take standard AdamW, in fused launches on sm_100/103 that write the eager step's bits. |
 | `muon` | [Muon](../optimization/muon-optimizer.md) | Newton-Schulz orthogonalization on 2-D params; embeddings and the LM head are excluded. |
 | `flash_adamw` | [FlashAdamW](../optimization/flash-adamw.md) | Quantized optimizer states, ~5 B/param. |
 

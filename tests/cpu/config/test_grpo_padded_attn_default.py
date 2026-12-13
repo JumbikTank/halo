@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Scripts with padded batches request the padded-workload backend: nothing on Blackwell (FA4 outruns SDPA) except a
 remote-code or softcapped checkpoint, ``sdpa`` elsewhere. With live sinks the resolver refuses a sink-dropping
 impl, so ``default_padded_attn_implementation`` drops the default."""
@@ -12,7 +13,7 @@ from unittest import mock
 
 import pytest
 from datasets import Dataset, DatasetDict
-from transformers import Gemma2Config, GemmaConfig, PretrainedConfig, Qwen3Config
+from transformers import Gemma2Config, GemmaConfig, PretrainedConfig, Qwen3Config, Qwen3MoeConfig
 
 from halo.distributed.parallelism_config import ParallelismConfig
 from halo.entrypoints import model_setup
@@ -46,23 +47,30 @@ class _RemoteCodeConfig(PretrainedConfig):
 
 
 @contextlib.contextmanager
-def _blackwell(checkpoint_config):
-    """A Blackwell host with an FA2 build whose policy checkpoint has ``checkpoint_config``; yields the config
-    fetch."""
+def _blackwell(checkpoint_config, *, fa2: bool = True):
+    """A Blackwell host, with an FA2 build unless ``fa2`` is false, whose policy checkpoint has ``checkpoint_config``;
+    yields the config fetch."""
     with (
         mock.patch.object(selection, "is_blackwell_gpu", lambda: True),
-        mock.patch.object(selection, "is_flash_attn_2_available", lambda: True),
-        mock.patch.object(model_setup, "is_flash_attn_2_available", lambda: True),
+        mock.patch.object(selection, "is_flash_attn_2_available", lambda: fa2),
+        mock.patch.object(model_setup, "is_flash_attn_2_available", lambda: fa2),
         mock.patch.object(model_setup, "fetch_checkpoint_config", return_value=checkpoint_config) as fetch,
     ):
         yield fetch
 
 
 def _requested_attn(
-    rel_path: str, yaml_body: str, tmp_path: Path, parallelism_config=None, checkpoint_config=None
+    rel_path: str,
+    yaml_body: str,
+    tmp_path: Path,
+    parallelism_config=None,
+    checkpoint_config=None,
+    offline_checkpoint_config=None,
+    fa2: bool = True,
 ) -> str | None:
-    """The attention implementation the model load would resolve under, on a Blackwell host whose checkpoint has
-    ``checkpoint_config`` when given. ``load_model_and_tokenizer`` falls back to
+    """The attention implementation the model load would resolve under, on a Blackwell host (with an FA2 build unless
+    ``fa2`` is false) whose checkpoint has ``checkpoint_config`` when given. ``offline_checkpoint_config`` is the
+    checkpoint offline GRPO reads for its packing gate. ``load_model_and_tokenizer`` falls back to
     ``model_config.attn_implementation``, so the effective request is what counts."""
     module = _load_script_module(rel_path)
     config = tmp_path / "config.yaml"
@@ -103,7 +111,10 @@ def _requested_attn(
             splits = DatasetDict(train=rows, test=rows)
             stack.enter_context(mock.patch.object(module, "load_script_datasets", return_value=(splits, False)))
         if checkpoint_config is not None:
-            stack.enter_context(_blackwell(checkpoint_config))
+            stack.enter_context(_blackwell(checkpoint_config, fa2=fa2))
+        if offline_checkpoint_config is not None:
+            fetch = mock.patch.object(module, "fetch_checkpoint_config", return_value=offline_checkpoint_config)
+            stack.enter_context(fetch)
         # The log tee redirects the process's stdout/stderr fds, so keep it out of the test process.
         stack.enter_context(mock.patch("halo.entrypoints.script.install_log_tee"))
         stack.enter_context(mock.patch.object(sys, "argv", ["prog", str(config)]))
@@ -118,8 +129,40 @@ def test_unpinned_config_requests_the_padded_workload_backend(script, tmp_path):
     assert _requested_attn(script, "", tmp_path) == "sdpa"
 
 
+@pytest.mark.parametrize(
+    ("yaml_body", "checkpoint_config", "expected"),
+    [
+        ("use_chunked_grpo_logprobs: true\nmoe_balancing: none\n", Qwen3MoeConfig(), None),
+        ("use_chunked_grpo_logprobs: true\nmoe_balancing: bias_update\n", Qwen3MoeConfig(), "sdpa"),
+        ("use_chunked_grpo_logprobs: true\nattn_implementation: sdpa\n", Qwen3Config(), "sdpa"),
+    ],
+    ids=["chunked-packs", "balanced-moe-stays-padded", "pinned-sdpa"],
+)
+def test_offline_grpo_off_blackwell_asks_for_flash_where_its_chunked_rows_pack(
+    yaml_body, checkpoint_config, expected, tmp_path
+):
+    """SDPA reads no varlen set, so a chunked run the gate would pack takes the loader's flash pick; a balancing
+    histogram over the padded forward and a pin keep SDPA."""
+    got = _requested_attn("grpo/offline.py", yaml_body, tmp_path, offline_checkpoint_config=checkpoint_config)
+    assert got == expected
+
+
 # Gemma 2 27B's attention: 128-wide heads, which FA4's general kernel runs, and a logit softcap.
 _SOFTCAPPED = Gemma2Config(hidden_size=4608, num_attention_heads=32, num_key_value_heads=16, head_dim=128)
+
+
+def test_offline_grpo_on_blackwell_keeps_the_checkpoints_own_sdpa(tmp_path):
+    """On Blackwell a softcapped checkpoint without an FA2 build gets SDPA, since FA4's varlen kernels are not validated
+    with its softcap: the packing request must not hand it back to the loader's FA4."""
+    got = _requested_attn(
+        "grpo/offline.py",
+        "use_chunked_grpo_logprobs: true\nmoe_balancing: none\n",
+        tmp_path,
+        checkpoint_config=_SOFTCAPPED,
+        offline_checkpoint_config=_SOFTCAPPED,
+        fa2=False,
+    )
+    assert got == "sdpa"
 
 
 @pytest.mark.parametrize(
