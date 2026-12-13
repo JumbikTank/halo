@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Wrapping the trainer's model for its parallel mode: the mode ladder, the FSDP2 wraps and what they leave out."""
 
 import logging

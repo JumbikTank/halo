@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """GRPO's trainer-side log-prob scoring: the chunked hidden-state sweep, the full-logits memory guard, the KL reference
 policy and the protected-token entropy mask."""
 

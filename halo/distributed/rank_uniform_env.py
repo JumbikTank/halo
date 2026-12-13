@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Job-wide settings every rank must agree on, and the COLLECTIVE check that refuses a divergence."""
 
 import os

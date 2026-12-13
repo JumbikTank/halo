@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Offline GRPO's KL term under PP must equal the non-PP objective. A wrong seam gives a wrong number with no crash, so
 the PP loss is pinned against the real ``_compute_loss_inner`` on identical logits with both clamps binding."""
 

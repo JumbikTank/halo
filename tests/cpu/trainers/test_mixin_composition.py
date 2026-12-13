@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``DistributedTrainerMixin``'s composition: which sub-mixin owns what, and where its zero-arg ``super()`` calls land.
 Both are silent when broken: a typo in the bases tuple drops a method, and a base in between intercepts ``super()``."""
 

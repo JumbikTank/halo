@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The offline GRPO script refuses splits a run-start reference sweep cannot use before the model load, since the
 trainer's own refusal follows the policy load, minutes on a large model on every rank."""
 
@@ -6,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from accelerate import PartialState
 from datasets import DatasetDict
+from transformers import Qwen3Config
 
 import scripts.training.grpo.offline as offline_script
 from halo.configs.grpo_offline import OfflineGRPOConfig
@@ -24,7 +26,9 @@ def _run_script(monkeypatch, tmp_path, *, presharded: bool, kl_beta: float, use_
     config = OfflineGRPOConfig(
         output_dir=str(tmp_path), kl_beta=kl_beta, use_cpu=True, bf16=False, use_liger_kernel=False, report_to="none"
     )
-    model_config = ModelArguments(model_name_or_path="local-policy", use_peft=use_peft)
+    policy = tmp_path / "local-policy"
+    Qwen3Config().save_pretrained(policy)
+    model_config = ModelArguments(model_name_or_path=str(policy), use_peft=use_peft)
     parsed = (SimpleNamespace(dataset="org/offline", reset_sinks=True), config, model_config, SimpleNamespace())
     splits = DatasetDict(train=offline_grpo_dataset(2), test=offline_grpo_dataset(2, offset=2))
 

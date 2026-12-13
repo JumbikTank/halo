@@ -1,5 +1,7 @@
 # Trainer Architecture
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 All distributed trainers inherit `DistributedTrainerMixin` (`halo/trainers/distributed_trainer.py`), which
 sits alongside a base trainer class (`SFTTrainer`, `Trainer`, `GRPOTrainer`) and overrides the
 parallelism-sensitive methods while delegating the rest. The spine itself holds construction

@@ -1,5 +1,7 @@
 # DeepEP
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 DeepEP provides the all-to-all GPU kernels (dispatch and combine) for MoE Expert Parallelism. EP has no
 NCCL fallback: without DeepEP, `DeepEPDispatcher.__init__` raises an `ImportError` pointing here. Every
 other mode runs without it. The images ship it; this page is the from-source runbook and the runtime

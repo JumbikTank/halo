@@ -1,5 +1,7 @@
 # Environment variables
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Most runs set only the paths and secrets below; the image already sets the
 tricky ones. Every toolkit variable, with its default, is in the
 [Configuration Reference](../agent-docs/reference/configuration-reference.md#environment-variables) ↗.
@@ -77,7 +79,7 @@ the default.
   throughput ([Performance](performance.md#levers-that-help)).
 - **Offline GRPO on a dense model with memory to spare:** `HALO_OFFLINE_GRPO_SKIP_RECOMPUTE=1`
   on every rank skips the activation recompute of a micro-batch that fits on the
-  GPU, which `gradient_checkpointing: true` would otherwise run, with the same loss
+  GPU, which `gradient_checkpointing: true` would otherwise run; compiled layers can change rounding
   ([Offline GRPO](../agent-docs/training-methods/grpo/offline.md#memory-skipping-recompute) ↗).
 - **One W&B run across restarts:** a fixed `WANDB_RUN_ID` on the whole job, with
   `WANDB_RESUME=allow` ([Monitoring](monitoring.md)).

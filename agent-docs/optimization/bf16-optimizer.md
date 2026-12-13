@@ -1,5 +1,7 @@
 # BF16 Master Weights with Stochastic Rounding
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 `AdamWBF16` keeps model weights and optimizer states in bf16, 6 B per parameter, and uses stochastic rounding (SR) so that small updates still move the weights. A fused Triton kernel steps faster than `adamw_torch_fused`. The optimizer is `halo/optimizers/adamw_bf16.py`, and its auto-enable is in `halo/trainers/construction/optimizer_selection.py`. What stays fp32 in a bf16 run, and where master weights fit: [GPU Training Theory → What stays fp32 in a bf16 run](../reference/gpu-training-theory.md#what-stays-fp32-in-a-bf16-run).
 
 ## Stale weights in bf16

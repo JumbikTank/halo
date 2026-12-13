@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The fused AdamWBF16 launch: its host tables, and its kernel against the per-parameter one. In a fresh process,
 since ``TRITON_INTERPRET`` is read at kernel definition."""
 

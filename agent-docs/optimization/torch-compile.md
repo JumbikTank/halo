@@ -1,5 +1,7 @@
 # torch.compile
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 On EP MoE `torch.compile` gains at most 1%, and its `reduce-overhead` mode is slower than eager, so the trainer compiles in `default` mode when `torch_compile_mode` is unset. On Qwen3-30B-A3B at EP=2 with 16,384-token rows at batch 1, `default` mode gains 1% alone and 0.3% on top of Liger, while Liger alone gains 27% ([Benchmark results](#benchmark-results)). At that shape keep `torch_compile` off and [Liger kernels](liger-kernels.md) on.
 
 What fusion helps with and what it does not: [GPU Training Theory → What fusion does not help with](../reference/gpu-training-theory.md#what-fusion-does-not-help-with).
@@ -22,7 +24,7 @@ The chunked log-prob head's tile math is compiled on CUDA, one graph per directi
 
 ## Offline GRPO's packed Qwen3 layer
 
-Offline GRPO compiles one Qwen3 dense decoder layer, as plain torch ops with every size symbolic, for its lone-document padding-free training forwards, where the step is bound by kernel launches. All layers share the graph, their weights passed as inputs, and FA3 enters it as a custom op pair. Inductor bounds each graph's token count to a range around the count it compiled at, so the trainer warms one row per range at construction. Liger's autograd functions do not survive the trace: compiling transformers' layer with Liger's kernels patched in broke the graph at Liger's `torch.compiler.disable`d dispatcher 13 times, ran slower than eager, and its losses parted from eager's from the second step (torch 2.11, liger-kernel 0.8.4). Scope and gates: [Offline GRPO → Step time](../training-methods/grpo/offline.md#step-time-the-compiled-packed-layer).
+Offline GRPO compiles one Qwen3 dense decoder layer, as plain torch ops with every size symbolic, for short padding-free training forwards with no decoder layer checkpointed, where the step is bound by kernel launches. All layers share the graph, their weights passed as inputs, and FA3 enters it as a custom op pair. Inductor bounds each graph's token count to a range around the count it compiled at, so the trainer warms one row per range at construction. Liger's autograd functions do not survive the trace: compiling transformers' layer with Liger's kernels patched in broke the graph at Liger's `torch.compiler.disable`d dispatcher 13 times, ran slower than eager, and its losses parted from eager's from the second step (torch 2.11, liger-kernel 0.8.4). Scope and gates: [Offline GRPO → Step time](../training-methods/grpo/offline.md#step-time-the-compiled-packed-layer).
 
 ## Whole-model compilation (opt-in)
 

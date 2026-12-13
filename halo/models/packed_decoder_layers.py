@@ -43,8 +43,8 @@ _WEIGHTS = (
     "mlp.up_proj",
     "mlp.down_proj",
 )
-# liger-kernel 0.8.4 runs a grad-carrying rotary of at least this many q head-rows (tokens x heads) through its CuTe DSL
-# kernel instead of the Triton one whose math this layer fuses (``_ROPE_AUTO_MIN_Q_ROWS``).
+# Conservative graph-size limit based on Liger 0.8.4’s AUTO threshold. Halo pins Triton
+# for rotary, so crossing this threshold does not itself select a different rotary kernel.
 LIGER_CUTE_ROPE_MIN_Q_ROWS = 131072
 # The warm-up's rows, by token count, then the longest row :meth:`PackedLayers.serves` admits: inductor's fusion
 # decisions bound each graph's token count to a range around the count it compiled at (on Qwen3-4B, H200: 2-1,279
@@ -156,7 +156,7 @@ class PackedLayers:
     def __init__(self, model: nn.Module):
         backbone = backbone_with_layers(base_transformers_model(model))
         self._layers = list(decoder_layers(backbone))
-        # The longest row whose rotary Liger runs through Triton.
+        # Convert the query head-row limit into a token budget for this model.
         self._max_tokens = (LIGER_CUTE_ROPE_MIN_Q_ROWS - 1) // text_config(backbone.config).num_attention_heads
         layer = torch.compile(
             build_packed_layer(text_config(backbone.config), self._layers[0].self_attn.scaling), dynamic=True
@@ -182,15 +182,15 @@ class PackedLayers:
             torch.autograd.grad(out.sum(), hidden)
 
     def serves(self, tokens: int) -> bool:
-        """A training forward whose rotary liger-kernel runs through Triton (under its CuTe DSL gate): every step of a
-        launch-bound batch 1 and the shorter steps of a larger batch. A longer forward keeps the eager layers and their
-        kernels unchanged, CuTe rotary included."""
+        """The grad and length gates. The checkpoint policy is applied inside the scope."""
         return tokens <= self._max_tokens and torch.is_grad_enabled()
 
     @contextmanager
     def scope(self) -> Iterator[None]:
-        """Each decoder layer forwards through the packed layer with its own weights for the scope; checkpointing
-        still wraps it, as it wraps the layer's ``forward``."""
+        """Transformers checkpoints the class forward. Never shadow it on a checkpointed step."""
+        if any(layer.gradient_checkpointing for layer in self._layers):
+            yield
+            return
         rebound = [module.__dict__.get("forward") for module in self._layers]
         try:
             for module, forward in zip(self._layers, self._forwards, strict=True):
