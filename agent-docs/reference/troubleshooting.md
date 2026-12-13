@@ -1,5 +1,7 @@
 # Troubleshooting
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 A lookup from symptom to fix for OOM, NCCL hangs, DeepEP faults, parallelism-config rejections, NaN loss, and
 attention-backend mismatches. Run `/debug` to route a live symptom to the exact helper.
 A step that is slow rather than broken is a bottleneck question: read power, utilization and the SM clock together
@@ -363,4 +365,4 @@ Halo's fused kernels, the MoE ones, the hyper-connection ones and the flex-slidi
 - **Hyper-connection kernels** (`halo/kernels/hyper_connection.py`, GLM-5 Next and DeepSeek-V4): `HALO_HC_KERNELS=0` runs upstream's forwards unpatched.
 - **Gated-residual kernels** (`halo/kernels/gated_residual.py`, Qwen3.8-Flash-Next): `HALO_GATED_RESIDUAL_KERNELS=0` runs upstream's forward.
 - **Native RMSNorm** (a Liger role): `liger_kernel_config: {rms_norm: false}` keeps the family's own norm, and `use_liger_kernel: false` turns off every Liger role.
-- **Fused weighted un-permute and routing sort** (`halo/kernels/moe_permute.py` and the counting sort of `halo/kernels/moe_route_sort.py`, on every grouped-GEMM path): no switch of their own. `use_grouped_gemm: false` avoids both by running the per-expert loop instead of the grouped path. That costs throughput, most with many local experts per rank ([Grouped GEMM](../optimization/grouped-gemm.md#grouped-vs-the-loop-path)).
+- **Fused weighted un-permute and routing sort** (`halo/kernels/moe_permute.py` and the counting sort of `halo/kernels/moe_route_sort.py`, on every grouped-GEMM path): no switch of their own. `use_grouped_gemm: false` avoids both by running the per-expert loop instead of the grouped path. That costs throughput, most with many local experts per rank ([Grouped GEMM](../optimization/grouped-gemm.md#grouped-vs-the-loop-path)). `HALO_MOE_WEIGHTED_ACTIVATION=0` moves the routing weights from the expert activation back into the un-permute ([Grouped GEMM](../optimization/grouped-gemm.md#routing-weights-in-the-activation)).

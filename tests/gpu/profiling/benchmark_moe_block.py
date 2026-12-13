@@ -1,8 +1,10 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Gemma 4 26B-A4B routed-expert block, forward + backward on one GPU with all 128 experts local.
 
-Compares transformers' ``eager`` and ``grouped_mm`` against this tree's grouped path, with the GeGLU combine swapped to
-isolate the activation kernel, and a padded-gather baseline.
+Compares transformers' ``eager`` and ``grouped_mm`` against this tree's grouped path, with the routing weights in the
+unpermute or in the activation, with the GeGLU combine swapped to isolate the activation kernel, and a padded-gather
+baseline.
 """
 
 import argparse
@@ -24,7 +26,7 @@ from halo.distributed.expert_parallel.moe_layer import compute
 from halo.distributed.expert_parallel.moe_layer.layer import EPMoELayerBase
 from halo.kernels.expert_gemm import expert_gemm
 from halo.kernels.fused_glu import GluCombine
-from halo.kernels.moe_permute import MoEWeightedUnpermute, padded_gather_reduce
+from halo.kernels.moe_permute import MoEWeightedActivation, MoEWeightedUnpermute, padded_gather_reduce
 
 HIDDEN, INTERMEDIATE, EXPERTS, TOP_K = 2816, 704, 128, 8
 
@@ -54,6 +56,17 @@ def peak_extra_mib(fn) -> float:
     fn()
     torch.cuda.synchronize()
     return (torch.cuda.max_memory_allocated() - base) / 2**20
+
+
+def saved_mib(fn) -> float:
+    """What the autograd graph holds once the forward returns, its output included."""
+    torch.cuda.synchronize()
+    base = torch.cuda.memory_allocated()
+    out = fn()
+    torch.cuda.synchronize()
+    held = torch.cuda.memory_allocated() - base
+    del out
+    return held / 2**20
 
 
 def _combines():
@@ -116,13 +129,28 @@ def padded_gather_block():
 
 
 def halo_block(combine=None):
-    """``_compute_experts_grouped`` at ``ep_size`` 1."""
+    """``_compute_experts_grouped`` at ``ep_size`` 1 with the routing weights in the unpermute
+    (``HALO_MOE_WEIGHTED_ACTIVATION=0``)."""
     glu = combine or GluCombine.gelu_tanh().packed
 
     def run(x, idx, w, gate_up_w, down_w):
         tokens, offs, token_idx, weights, _, inv_map = _sort(x, idx, w)
         y = expert_gemm(glu(expert_gemm(tokens, gate_up_w, offs=offs)), down_w, offs=offs)
         return MoEWeightedUnpermute.apply(y.contiguous(), weights.to(y.dtype), token_idx, inv_map)
+
+    return run
+
+
+def halo_weighted_activation_block():
+    """``_compute_experts_grouped`` at ``ep_size`` 1, the routing weights in the activation (the default)."""
+    glu = GluCombine.gelu_tanh().packed
+
+    def run(x, idx, w, gate_up_w, down_w):
+        tokens, offs, token_idx, weights, _, inv_map = _sort(x, idx, w)
+        weights = weights.to(x.dtype)
+        activated = MoEWeightedActivation.apply(glu, weights, expert_gemm(tokens, gate_up_w, offs=offs))
+        y = expert_gemm(activated, down_w, offs=offs)
+        return MoEWeightedUnpermute.apply(y.contiguous(), torch.ones_like(weights), token_idx, inv_map)
 
     return run
 
@@ -162,6 +190,11 @@ def bench(tokens: int) -> dict:
 
         variants[f"hf_{impl}"] = (hf_run, [x, w, hf.gate_up_proj, hf.down_proj], contextlib.nullcontext)
     variants["halo"] = (lambda: halo_block()(x, idx, w, gate_up_w, down_w), halo_params, contextlib.nullcontext)
+    variants["halo_weighted_activation"] = (
+        lambda: halo_weighted_activation_block()(x, idx, w, gate_up_w, down_w),
+        halo_params,
+        contextlib.nullcontext,
+    )
     variants["halo_padded_gather"] = (
         lambda: padded_gather_block()(x, idx, w, gate_up_w, down_w),
         halo_params,
@@ -193,6 +226,7 @@ def bench(tokens: int) -> dict:
                 "fwd_ms": fwd_ms,
                 "fwd_bwd_ms": time_ms(fwd_bwd, iters=iters),
                 "peak_extra_mib": peak_extra_mib(fwd_bwd),
+                "saved_mib": saved_mib(fwd),
                 "max_rel_err_vs_hf_eager": ((out - reference).abs().max() / reference.abs().max()).item(),
             }
         print(tokens, name, {k: round(v, 4) for k, v in results[name].items()}, flush=True)

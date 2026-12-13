@@ -1,5 +1,8 @@
-"""Atomic-free token permute/unpermute and per-expert bias gather for grouped-GEMM MoE expert compute. Both directions
-reduce through ``inv_map`` in fp32 instead of the bf16 CAS-loop ``index_add_`` that serializes under high ``top_k``."""
+# Modified by the team led by @JumbikTank for the Halo Competition.
+"""Atomic-free token permute/unpermute, per-expert bias gather and the routing-weighted expert activation for
+grouped-GEMM MoE expert compute. Both directions reduce through ``inv_map`` in fp32 instead of the bf16 CAS-loop
+``index_add_`` that serializes under high ``top_k``; the weighted activation keeps the routing-weight gradient from
+saving the ``[S*k, H]`` expert outputs (math on ``MoEWeightedActivation``)."""
 
 from __future__ import annotations
 
@@ -148,11 +151,17 @@ class MoEWeightedUnpermute(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, expert_out, weights, sorted_token_idx, inv_map):
+        expert_out, weights = MoEWeightedUnpermute.save_operands(ctx, expert_out, weights, sorted_token_idx)
+        return gather_reduce_rows(expert_out, inv_map, weights)
+
+    @staticmethod
+    def save_operands(ctx, expert_out, weights, sorted_token_idx) -> tuple[torch.Tensor, torch.Tensor]:
+        """What the backward reads; returns the operands the forward reduces."""
         # The backward kernel indexes both by row with unit strides.
         expert_out, weights = expert_out.contiguous(), weights.contiguous()
         ctx.weight_grad = ctx.needs_input_grad[1]
         ctx.save_for_backward(expert_out if ctx.weight_grad else None, weights, sorted_token_idx.contiguous())
-        return gather_reduce_rows(expert_out, inv_map, weights)
+        return expert_out, weights
 
     @staticmethod
     def backward(ctx, grad_out):
@@ -189,23 +198,87 @@ class MoEWeightedUnpermute(torch.autograd.Function):
         return grad_expert, grad_weights.to(weights.dtype) if ctx.weight_grad else None, None, None
 
 
-class MoEExpertBiasGather(torch.autograd.Function):
-    """``bias[eids]`` to expert-sorted tokens. The default index_add_ backward is a bf16 atomic scatter that
-    serializes, as all of an expert's tokens hit one bias row; here ``grad_bias`` is the one GEMM
-    ``onehot(eids)ᵀ @ grad_out``, accumulated in fp32 (on the tensor cores for a bf16 bias)."""
+class MoEWeightedUnreadUnpermute(MoEWeightedUnpermute):
+    """:class:`MoEWeightedUnpermute` whose output nothing reads (a reentrant recompute whose combine replays the first
+    pass's result): the same saved operands and backward, no gather-sum, and an output of the right shape and dtype
+    that allocates one element."""
 
     @staticmethod
-    def forward(ctx, bias: torch.Tensor, eids: torch.Tensor):
-        ctx.save_for_backward(eids)
-        ctx.num_experts = bias.shape[0]
-        return bias.index_select(0, eids)
+    def forward(ctx, expert_out, weights, sorted_token_idx, inv_map):
+        expert_out, _ = MoEWeightedUnpermute.save_operands(ctx, expert_out, weights, sorted_token_idx)
+        return expert_out.new_empty(1).expand(inv_map.shape[0], expert_out.shape[-1])
+
+
+class MoEWeightedActivation(torch.autograd.Function):
+    """``weights[j] * activation(*inputs)[j]``: the routing weight applied to the activation ``A'`` ahead of the down
+    projection, so ``E''_j = s_j A'_j W + s_j b = s_j E_j`` and the unpermute only sums (Megatron-Core's memory-efficient
+    permute, probabilities in the activation). The routing-weight gradient then needs no ``[S*k, H]`` expert output:
+    with ``g_j`` the gradient reaching ``E''_j``, the down projection's dgrad hands back ``dA''_j = g_j Wᵀ`` and
+    ``dS_j = <g_j, E_j> = <dA''_j, A'_j> + <g_j, b>`` (SonicMoE's ``dS = <dA', A>``; the bias term is
+    :class:`MoEExpertBiasGather`'s), while ``dA'_j = s_j dA''_j``. Exact for any projection linear in ``A''``, LoRA
+    included. ``A'`` is recomputed from the saved activation inputs, which the activation's own backward needs anyway,
+    so the call saves nothing beyond them and ``weights``."""
+
+    @staticmethod
+    def forward(ctx, activation, weights, *inputs):
+        ctx.activation = activation
+        # The backward reruns the activation on the autograd thread, where the forward's autocast state is not set.
+        ctx.autocast = torch.is_autocast_enabled("cuda"), torch.get_autocast_dtype("cuda")
+        ctx.save_for_backward(weights, *inputs)
+        activated = activation(*inputs)
+        return activated * weights.unsqueeze(-1).to(activated.dtype)
 
     @staticmethod
     def backward(ctx, grad_out):
-        (eids,) = ctx.saved_tensors
+        weights, *inputs = ctx.saved_tensors
+        leaves = [x.detach().requires_grad_(needs) for x, needs in zip(inputs, ctx.needs_input_grad[2:], strict=True)]
+        enabled, dtype = ctx.autocast
+        with torch.enable_grad(), torch.amp.autocast("cuda", enabled=enabled, dtype=dtype):
+            activated = ctx.activation(*leaves)
+        grad_weights = None
+        if ctx.needs_input_grad[1]:
+            accumulate = torch.promote_types(activated.dtype, torch.float32)  # fp32 at least, fp64 kept
+            grad_weights = grad_out.to(accumulate, copy=True).mul_(activated).sum(-1).to(weights.dtype)
+        wanted = [leaf for leaf in leaves if leaf.requires_grad]
+        grad_inputs = [None] * len(leaves)
+        if wanted:
+            grad_activated = grad_out * weights.unsqueeze(-1).to(grad_out.dtype)
+            grads = iter(torch.autograd.grad(activated, wanted, grad_activated))
+            grad_inputs = [next(grads) if leaf.requires_grad else None for leaf in leaves]
+        return None, grad_weights, *grad_inputs
+
+
+class MoEExpertBiasGather(torch.autograd.Function):
+    """``bias[eids]``, times ``weights`` per row where given, to expert-sorted tokens. The default index_add_ backward
+    is a bf16 atomic scatter that serializes, as all of an expert's tokens hit one bias row; here ``grad_bias`` is the
+    one GEMM ``onehot(eids)ᵀ @ (weights * grad_out)``, accumulated in fp32 (on the tensor cores for a bf16 bias). The
+    weighted form is the bias term of :class:`MoEWeightedActivation`: ``dweights = <grad_out, bias[eids]>``, with the
+    rows gathered again rather than saved."""
+
+    @staticmethod
+    def forward(ctx, bias: torch.Tensor, eids: torch.Tensor, weights: torch.Tensor | None = None):
+        ctx.num_experts = bias.shape[0]
+        rows = bias.index_select(0, eids)
+        if weights is None:
+            ctx.save_for_backward(eids)
+            return rows
+        ctx.save_for_backward(eids, weights, bias)
+        return rows * weights.unsqueeze(-1).to(rows.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        eids, *weighting = ctx.saved_tensors
+        grad_weights = None
+        if weighting:
+            weights, bias = weighting
+            if ctx.needs_input_grad[2]:
+                accumulate = torch.promote_types(grad_out.dtype, torch.float32)
+                rows = bias.index_select(0, eids)
+                grad_weights = grad_out.to(accumulate, copy=True).mul_(rows).sum(-1).to(weights.dtype)
+            grad_out = grad_out * weights.unsqueeze(-1).to(grad_out.dtype)
         # onehot[e, t] = 1 where token t routed to expert e; ([E, N] @ [N, I]) sums grad per expert.
         onehot = (torch.arange(ctx.num_experts, device=eids.device).unsqueeze(1) == eids).to(grad_out.dtype)
-        return onehot @ grad_out, None
+        return onehot @ grad_out, None, grad_weights
 
 
 def warm_permute_kernels(num_tokens: int, hidden: int, top_k: int, device: torch.device, dtype: torch.dtype) -> None:

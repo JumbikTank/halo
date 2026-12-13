@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Sharding-agnostic model construction: the widest Auto* class and its verified load, per-family patches, and the run
 policies every loaded model takes."""
 
@@ -41,6 +42,7 @@ from halo.models.attention.selection import (
     verify_live_sinks_carried,
 )
 from halo.models.families.inkling2 import apply_inkling2_patches
+from halo.models.families.mistral4 import apply_mistral4_patches
 from halo.models.families.muse_spark import apply_muse_spark_patches
 from halo.models.families.nemotron_h import apply_nemotron_h_patches
 from halo.models.families.qwen4_exp.forwards import apply_qwen4_exp_patches, verify_qwen4_exp_patched
@@ -197,8 +199,12 @@ def apply_family_patches(model_config, attn_implementation: str | None) -> str |
     # Else its residual gates, which transformers keeps in fp32, mix the residual stream in bf16 after the run dtype cast.
     if model_type_matches(model_config, "muse_spark"):
         apply_muse_spark_patches()
+    # Else a reentrant checkpoint's recompute runs the shared expert's down projection, whose output it discards.
+    if model_type_matches(model_config, "mistral4"):
+        apply_mistral4_patches()
     # Else packed documents cross the Mamba scan, autocast runs its fp32 body in bf16, the trainer clamps a time step
-    # no engine clamps, and Radio's layer scale trains a value no engine reads.
+    # no engine clamps, Radio's layer scale trains a value no engine reads, and a reentrant checkpoint's recompute runs
+    # the mixers' last projections, whose outputs it discards.
     if model_type_matches(model_config, "nemotron_h"):
         apply_nemotron_h_patches()
     # Else the 95 GiB n-gram table is a trainable parameter every wrap, cast, optimizer and save would carry, every

@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """EP layer for Muse Spark: sigmoid-routed experts on a latent, each expert's output normalized before its routing
 weight."""
 
@@ -32,6 +33,8 @@ class EPMuseSparkMoELayer(EPFrozenBankMixin, EPGroupLimitedMoELayerBase):
     _OPTIONAL_ROUTING_KNOBS = ("n_group", "num_group", "topk_group", "norm_topk_prob")
     # ``MuseSparkTopkRouter.norm_topk_prob_eps``.
     _TOPK_WEIGHT_NORM_EPS = 1e-15
+    # ``post_expert_norm`` sits between the down projection and the routing weight.
+    _EXPERT_OUTPUT_LINEAR_IN_ACTIVATION = False
 
     @classmethod
     def _detect_hidden_dim(cls, router: nn.Module | None, experts: nn.Module) -> int:
@@ -53,7 +56,9 @@ class EPMuseSparkMoELayer(EPFrozenBankMixin, EPGroupLimitedMoELayerBase):
             logits = F.linear(flat.float(), self.gate.weight.float())
         return logits * self.gate.output_multiplier
 
-    def _glu_ffn(self, x: torch.Tensor, proj: Callable[[torch.Tensor, str], torch.Tensor]) -> torch.Tensor:
+    def _glu_ffn(
+        self, x: torch.Tensor, proj: Callable[[torch.Tensor, str], torch.Tensor], routing_weights: None = None
+    ) -> torch.Tensor:
         return self.experts.post_expert_norm(super()._glu_ffn(x, proj))
 
     def _dispatch_compute_combine(

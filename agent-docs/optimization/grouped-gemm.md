@@ -1,5 +1,7 @@
 # Grouped GEMM for MoE Expert Compute
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 Grouped GEMM (`torch.nn.functional.grouped_mm`) batches a rank's per-expert matmuls into one kernel launch, which removes the per-expert launch overhead of MoE layers. It runs on SM90+ (Hopper, Blackwell) with the pinned PyTorch 2.11.x and is on by default; `use_grouped_gemm: false` runs the per-expert loop.
 
 The MoE expert step sorts tokens by expert into contiguous per-expert blocks, builds an int32 cumulative-offset tensor, runs one `F.grouped_mm` over all groups, then scatters outputs back and applies routing weights. The sort (`sort_routing_by_expert` in `halo/kernels/moe_route_sort.py`, called from `_sort_tokens_for_grouped_mm` in `halo/distributed/expert_parallel/moe_layer/compute.py`) drops the `-1` padding of a DeepEP dispatch, the expert IDs outside `[0, experts_per_rank)`. An unfiltered padding ID misaligns the groups and produces NaN. At `ep_size == 1` nothing is dispatched and nothing padded, so an ID outside that range is an error and raises a device-side assert of its own ([Troubleshooting](../reference/troubleshooting.md#symptom--cause--fix)).
@@ -77,7 +79,23 @@ On that data gpt-oss-20b `ep8` runs 16,574 tok/s/GPU at s4096 b4 and 16,618 at s
 
 The per-expert loop (`use_grouped_gemm: false`) does not use it: it gathers each expert's tokens with `index_select` and scatters the weighted outputs back with a bf16 atomic `index_add_`. At `ep_size > 1` it sizes each expert's slot read off the dispatch's receive count, so it does not sync the host either.
 
-Both reductions run as one Triton kernel (`halo/kernels/moe_permute.py`) that walks `inv_map` per output row and accumulates in fp32, so no `[recv_N, top_k, H]` transient or padded copy exists. The grouped path folds the routing-weight multiply into the unpermute (`MoEWeightedUnpermute`), and its backward writes the expert-output gradient and the routing-weight gradient in one pass. Routing weights that need no gradient leave the expert outputs unsaved, since only the routing-weight gradient reads them. The fused `[gate | up]` GLU output is read in place by the packed GLU kernel (`GluCombine.packed` in `halo/kernels/fused_glu.py`), whose backward writes one `[..., 2M]` gradient.
+Both reductions run as one Triton kernel (`halo/kernels/moe_permute.py`) that walks `inv_map` per output row and accumulates in fp32, so no `[recv_N, top_k, H]` transient or padded copy exists. The unpermute (`MoEWeightedUnpermute`) can fold a routing-weight multiply into the sum, and its backward writes the expert-output gradient and, where the weights need one, their gradient in one pass; only that gradient reads the saved expert outputs. The fused `[gate | up]` GLU output is read in place by the packed GLU kernel (`GluCombine.packed` in `halo/kernels/fused_glu.py`), whose backward writes one `[..., 2M]` gradient.
+
+### Routing weights in the activation
+
+The grouped path applies the routing weights in the expert activation instead (`MoEWeightedActivation`, `halo/kernels/moe_permute.py`), and the unpermute then sums at unit weight. So the `[S·k, H]` expert outputs, one row per (token, expert) pair at the hidden width, are never saved for the routing-weight gradient. That is Megatron-Core's memory-efficient permute, which applies the probabilities inside the activation so the unpermute just sums ([MoE README](https://github.com/NVIDIA/Megatron-LM/blob/main/megatron/core/transformer/moe/README.md), [arXiv 2603.07685 §4.3](https://arxiv.org/abs/2603.07685)), with SonicMoE's routing-weight gradient `dS = ⟨dA′, A⟩` ([arXiv 2512.14080](https://arxiv.org/abs/2512.14080)), which needs no expert output.
+
+For a pair `j` with routing weight `s_j`, activation `A′_j`, expert down projection `W` and down bias `b`:
+
+- Forward: `A″_j = s_j·A′_j` and `E″_j = A″_j·W + s_j·b = s_j·E_j`, so the unpermute output `Y_t = Σ_j E″_j` is the weighted sum it was.
+- Backward, with `g_j` the gradient reaching `E″_j` (the token's output gradient):
+  - The down projection's weight gradient `Σ A″_jᵀ·g_j` and bias gradient `Σ s_j·g_j` are unchanged.
+  - Its input gradient is `dA″_j = g_j·Wᵀ`.
+  - `dS_j = ⟨g_j, E_j⟩ = ⟨dA″_j, A′_j⟩ + ⟨g_j, b⟩`. The bias term is the weighted `MoEExpertBiasGather`'s (GPT-OSS).
+  - `dA′_j = s_j·dA″_j` goes on into the activation's backward.
+- `A′` is recomputed from the activation's saved inputs, which its own backward needs anyway, so the activation saves nothing beyond them and the weights. Trainable and frozen experts alike drop the whole `[S·k, H]` save, with nothing saved in its place: a frozen down projection needs no `A′` either.
+
+This is exact for any down projection linear in its input, LoRA included, and changes only the rounding. In bf16, `s·A′` is rounded before the down GEMM rather than `A′·W` being scaled in the fp32 sum. The choice does not depend on grad mode, so a no-grad forward (a reentrant checkpoint's first pass, GRPO's old log-probs) rounds as the training forward does. It runs on every grouped-GEMM family whose expert output is linear in its activation (`_EXPERT_OUTPUT_LINEAR_IN_ACTIVATION`). Muse Spark is the exception: its `post_expert_norm` sits between the down projection and the weight. It does not run under a low-precision expert GEMM, whose quantization of the activation is not linear. `HALO_MOE_WEIGHTED_ACTIVATION=0` restores the weighted unpermute.
 
 The Qwen3.6 table is a same-session A/B of `index_add_` against the atomic-free permute in its padded-gather form (the `halo_padded_gather` baseline below), on Qwen3.6-35B-A3B at `ep8`; compare within it only. Tuned absolute figures are in [Throughput Benchmarks](throughput-benchmarks.md#ep-scaling-seq-4096).
 

@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Field bundles the GRPO argument and config dataclasses mix in; a subclass re-declares one to change its default."""
 
 from dataclasses import dataclass, field, fields, make_dataclass
@@ -357,6 +358,15 @@ class ChunkedLogprobsArguments:
             "least fp32) instead of full [B, T, vocab] logits, bounding the loss-forward peak by the chunk size. "
             "For large-vocab models on long completions, where the full logits OOM. "
             "See agent-docs/training-methods/async-grpo/performance.md#chunked-log-probs."
+        },
+    )
+    skip_fitting_recompute: bool = field(
+        default=True,
+        metadata={
+            "help": "Offline GRPO's packed scorer: after one measured, fully checkpointed micro-step, run the "
+            "checkpointed layers whose activations fit the device budget uncheckpointed, so the backward recomputes "
+            "none of them. Loss and gradients are the checkpointed step's. Set false to keep every layer's recompute "
+            "(e.g. after an OOM)."
         },
     )
 

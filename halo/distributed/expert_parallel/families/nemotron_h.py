@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """EP layer for Nemotron-H MoE: gateless experts on a latent, which is what travels between the ranks."""
 
 from __future__ import annotations
@@ -7,9 +8,29 @@ from collections.abc import Callable
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from transformers.activations import ReLUSquaredActivation
 
 from halo.distributed.expert_parallel.moe_layer.shared_experts_layer import EPGroupLimitedMoELayerBase
 from halo.models.moe.family_specs import NEMOTRON_H
+
+# Devices whose tokens take the compiled relu2; elsewhere it runs eager.
+COMPILED_DEVICES: tuple[str, ...] = ("cuda",)
+
+
+def _relu2(tokens: torch.Tensor) -> torch.Tensor:
+    """``ReLUSquaredActivation``: relu, then square."""
+    return torch.square(F.relu(tokens))
+
+
+# Fused into one kernel each way, and bit-for-bit eager's: relu is exact, and a square of a bf16 value is exact in
+# fp32 (at most 16 significant bits), so eager's one rounding to bf16 is the compiled kernel's; the backward's
+# ``grad * (2 r)`` doubles exactly and rounds once in both. Compiled over the flattened tokens with dynamic sizes, so
+# one graph per grad mode serves every receive, warmed before the first dispatch by ``_warm_expert_kernels``. The
+# rivals' Triton (Chinteyley's, Droptops', valtteri's relu2 kernels) fuses the same; compiling keeps torch's NaN
+# propagation. Inductor's deterministic mode picks the config by heuristic, so every cold compile is the same kernel.
+_compiled_relu2 = torch.compile(
+    _relu2, dynamic=True, fullgraph=True, options={"deterministic": True, "emulate_precision_casts": True}
+)
 
 
 class EPNemotronHMoELayer(EPGroupLimitedMoELayerBase):
@@ -43,12 +64,22 @@ class EPNemotronHMoELayer(EPGroupLimitedMoELayerBase):
         self.down_proj = nn.Parameter(down.transpose(1, 2).contiguous())
 
     def _expert_activation(self, tokens: torch.Tensor) -> torch.Tensor:
-        """Autocast off: its relu2 squares, which autocast returns in fp32, and ``grouped_mm`` casts nothing back."""
+        """Autocast off: its relu2 squares, which autocast returns in fp32, and ``grouped_mm`` casts nothing back.
+        The release's relu2 runs compiled on :data:`COMPILED_DEVICES`; Dynamo specializes a size of 1, the flattened
+        view's base rows included, so a single row stays eager."""
         with torch.amp.autocast("cuda", enabled=False):
+            compiled = tokens.device.type in COMPILED_DEVICES and isinstance(self.act_fn, ReLUSquaredActivation)
+            if compiled and tokens.shape[0] > 1:
+                return _compiled_relu2(tokens.reshape(-1)).view(tokens.shape)
             return self.act_fn(tokens)
 
-    def _glu_ffn(self, x: torch.Tensor, proj: Callable[[torch.Tensor, str], torch.Tensor]) -> torch.Tensor:
-        return proj(self._expert_activation(proj(x, "up_proj")), "down_proj")
+    def _glu_ffn(
+        self,
+        x: torch.Tensor,
+        proj: Callable[[torch.Tensor, str], torch.Tensor],
+        routing_weights: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        return proj(self._activate(self._expert_activation, routing_weights, proj(x, "up_proj")), "down_proj")
 
     def _glu_combine_name(self) -> str:
         return "none (gateless)"

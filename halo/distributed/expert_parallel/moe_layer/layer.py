@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``EPMoELayerBase``, the base of every family's EP layer: construction, the dispatch -> expert compute -> combine
 forward and the expert-parameter views; the rest are mixins."""
 
@@ -28,9 +29,17 @@ from halo.runtime.ranks import is_global_main_process
 
 logger = logging.getLogger(__name__)
 
-# Opt-in overlap of the shared-expert FFN with the latency-bound dispatch all-to-all; one stream per device.
-_SHARED_OVERLAP_ENABLED = env_flag("HALO_EP_SHARED_OVERLAP")
+# Overlap of the shared-expert FFN with the latency-bound dispatch all-to-all, one stream per device: on where
+# ``HALO_EP_SHARED_OVERLAP`` says so, else where the release's config declares it (``moe_shared_expert_overlap``,
+# Nemotron-H's, default true; no other transformers config carries the field).
+SHARED_OVERLAP_ENV = "HALO_EP_SHARED_OVERLAP"
 _shared_overlap_streams: dict[int, torch.cuda.Stream] = {}
+
+
+def resolve_shared_overlap(original_layer: nn.Module) -> bool:
+    """An explicit ``HALO_EP_SHARED_OVERLAP`` wins; unset, the wrapped block's config field decides."""
+    declared = getattr(getattr(original_layer, "config", None), "moe_shared_expert_overlap", False)
+    return env_flag(SHARED_OVERLAP_ENV, default=declared is True)
 
 
 class EPMoELayerBase(
@@ -158,6 +167,8 @@ class EPMoELayerBase(
 
         # Latched on the first forward: at init the eager loader may still hold this layer on CPU.
         self._expert_kernels_warmed = False
+        # Read again from the wrapped block in ``_adopt_shared_experts``; a construction probe has none.
+        self._shared_overlap = env_flag(SHARED_OVERLAP_ENV)
 
         # Not cacheable once experts are FSDP2-managed: the unsharded param's version counter is pinned,
         # so the per-step quant cache would serve step-0 weights forever.
@@ -192,6 +203,7 @@ class EPMoELayerBase(
 
     def _adopt_shared_experts(self, original_layer: nn.Module) -> None:
         """Adopt the shared expert under the first ``FAMILY.shared_expert_attrs`` spelling carried (its export key)."""
+        self._shared_overlap = resolve_shared_overlap(original_layer)
         if not self.FAMILY.shared_expert_attrs:
             return
         for attr in self.FAMILY.shared_expert_attrs:
@@ -284,16 +296,17 @@ class EPMoELayerBase(
         orig_shape: torch.Size,
         shared_fn: Callable[[], torch.Tensor] | None,
     ) -> torch.Tensor:
-        """The routed output reshaped to ``orig_shape`` plus ``shared_fn()``, which reads only the layer
-        input and so runs beside the dispatch on a side stream under ``HALO_EP_SHARED_OVERLAP``."""
+        """The routed output reshaped to ``orig_shape`` plus ``shared_fn()``, which reads only the layer input. Under
+        :func:`resolve_shared_overlap` it runs first, on CUDA on a side stream beside the dispatch; the sum is the same
+        either way, and the backward differs only in the order autograd accumulates the layer input's gradient."""
         if shared_fn is None:
             return self._dispatch_compute_combine(flat, experts, weights, input_dtype).view(*orig_shape)
 
-        if _SHARED_OVERLAP_ENABLED and flat.is_cuda:
-            idx = flat.device.index if flat.device.index is not None else torch.cuda.current_device()
-            if idx not in _shared_overlap_streams:
-                _shared_overlap_streams[idx] = torch.cuda.Stream(device=idx)
-            side = _shared_overlap_streams[idx]
+        if self._shared_overlap:
+            side = self._shared_overlap_stream(flat.device) if flat.is_cuda else None
+            if side is None:  # the overlap's order with nothing to overlap on
+                shared = shared_fn()
+                return self._dispatch_compute_combine(flat, experts, weights, input_dtype).view(*orig_shape) + shared
             current = torch.cuda.current_stream()
             side.wait_stream(current)
             with torch.cuda.stream(side):
@@ -305,6 +318,13 @@ class EPMoELayerBase(
 
         routed = self._dispatch_compute_combine(flat, experts, weights, input_dtype).view(*orig_shape)
         return routed + shared_fn()
+
+    @staticmethod
+    def _shared_overlap_stream(device: torch.device) -> torch.cuda.Stream:
+        idx = device.index if device.index is not None else torch.cuda.current_device()
+        if idx not in _shared_overlap_streams:
+            _shared_overlap_streams[idx] = torch.cuda.Stream(device=idx)
+        return _shared_overlap_streams[idx]
 
     def _dispatch_compute_combine(
         self, flat: torch.Tensor, experts: torch.Tensor, weights: torch.Tensor, input_dtype: torch.dtype

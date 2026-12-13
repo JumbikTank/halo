@@ -1,6 +1,7 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Launch options for FLA's autotuned Triton kernels, set before a loaded model's first launch: under
 ``HALO_FLA_L2NORM_FIXED_NB``, the q/k L2 norm on one compiled kernel and one tuned config per feature width and
-dtype; on every run, the torch gated chunk backward where fla refuses its Triton kernel."""
+dtype; on every run, Halo's gated chunk backwards (Triton scalar-gated, then torch) where fla refuses its Triton kernel."""
 
 import ast
 
@@ -11,6 +12,7 @@ from triton.runtime.autotuner import Autotuner
 
 from halo.env import env_flag
 from halo.kernels.gated_delta_backward import register_torch_gated_backward
+from halo.kernels.scalar_gated_dqkg import register_triton_scalar_gated_backward
 
 _L2NORM_KERNELS = ("l2norm_fwd_kernel", "l2norm_bwd_kernel")
 _L2NORM_LAUNCH_NB = 1
@@ -108,8 +110,10 @@ def warm_fla_l2norm(model: nn.Module) -> None:
 
 
 def apply_fla_launch_options() -> None:
-    """Idempotent; run before a loaded model's first FLA launch: the torch gated chunk backward fla selects where it
-    refuses its Triton kernel, and the constant-NB q/k norm under ``HALO_FLA_L2NORM_FIXED_NB``."""
+    """Idempotent; run before a loaded model's first FLA launch: the Triton scalar-gated and torch gated chunk
+    backwards fla selects where it refuses its Triton kernel, and the constant-NB q/k norm under
+    ``HALO_FLA_L2NORM_FIXED_NB``."""
+    register_triton_scalar_gated_backward()
     register_torch_gated_backward()
     if uses_fla_l2norm_fixed_nb():
         patch_fla_l2norm_nb()

@@ -1,5 +1,7 @@
 # DeepEP
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 DeepEP provides the all-to-all GPU kernels (dispatch and combine) for MoE Expert Parallelism. EP has no
 NCCL fallback: without DeepEP, `DeepEPDispatcher.__init__` raises an `ImportError` pointing here. Every
 other mode runs without it. The images ship it; this page is the from-source runbook and the runtime
@@ -251,7 +253,9 @@ the busiest rank ([measured split](../optimization/throughput-benchmarks.md#wher
 
 `HALO_EP_SHARED_OVERLAP=1` hides part of the dispatch behind the shared-expert MLP. It gained 2.1–2.5% on
 Qwen3.5-35B-A3B and Qwen3.6-35B-A3B `ep8` at 16k, with a small reduction-order shift in the gradients, and cost 4.6% on
-Qwen3.5-122B-A10B `ep8` with activation offload at 64k. `HALO_DEEPEP_NUM_SMS` tunes the split.
+Qwen3.5-122B-A10B `ep8` with activation offload at 64k. `HALO_DEEPEP_NUM_SMS` tunes the split. Unset, a model whose
+config declares `moe_shared_expert_overlap` follows it: Nemotron-H's releases (Lightning true). There the gradients
+keep their bits, as every buffer the reordered backward touches sums two terms; Qwen3.5's shared-expert gate is a third.
 
 ## Dispatch token ceiling
 

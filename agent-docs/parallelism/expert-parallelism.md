@@ -1,5 +1,7 @@
 # Expert Parallelism (EP)
 
+*Modified by the team led by @JumbikTank for the Halo Competition.*
+
 EP distributes MoE experts across GPUs to cut per-GPU expert memory while keeping full data
 parallelism. EP is orthogonal to DP: unlike CP, TP and ETP it never reduces `data_parallel_size`.
 Every GPU loads different data and holds a different expert slice; tokens reach the right experts via
@@ -383,6 +385,12 @@ checkpoint invocation creates and both its passes enter, so concurrent frames st
 keeps every scope until the loss is dropped, so a layer's receive buffers would otherwise stay alive through
 every later layer's backward. The recompute signal is the scope's pass counter, not grad
 mode, so replay works in both checkpoint modes.
+
+Nothing in a reentrant recompute reads the combine's input, as the replay returns the first pass's result: past one
+rank the weighted unpermute feeding it saves what its backward reads and skips its gather-sum. With it, Nemotron-H's
+and Mistral 4's layers skip the forward GEMM of the projections that end them (`HALO_RECOMPUTE_TERMINAL`,
+[configuration reference](../reference/configuration-reference.md#environment-variables)), after solumos/halo@cc42248d's
+`SkipFwdLinear`; gradients are the same bits.
 
 EP still requires `use_reentrant=True`, and the trainer forces it outside pipeline parallelism, whose
 stages run non-reentrant ([PP + EP](pipeline-parallelism.md#pp--ep-moe)). Non-reentrant triggers its

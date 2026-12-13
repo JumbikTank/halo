@@ -1,0 +1,220 @@
+{
+  "image": "public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+  "row": "nemotron-3.5-lightning-offline-grpo-ep8",
+  "head": "20d1a8e530636432d3af3b308931bcaa66dd83b5",
+  "base": "4a6c0a60420262c1da8de11b32277a0d1bc1581b",
+  "worker_s": 2368.97,
+  "worker_setup_s": 254.7,
+  "separate_cpu_staging_s": 480.0,
+  "result_sha256": "d89423522b5226ffec4668ce46ac35984491a44195f3f3cf98464341dff12c1c",
+  "trace_sha256": "ac7e5f60c739ecac7ec43f48c4cea226a59224c520eafb82438b9cf9af14f1f5",
+  "training_runtime": {
+    "halo/callbacks/gc_freeze.py": {
+      "measured": "b26e5eb749dd6c9deb592dd709241ae81460f088787b39830c56514de6b7a8d2",
+      "included": "b26e5eb749dd6c9deb592dd709241ae81460f088787b39830c56514de6b7a8d2"
+    },
+    "halo/callbacks/gradient_checkpointing_plan.py": {
+      "measured": "de27ce247107d8d43dba3f4e80905e219ae350f25de5c18a84c878237248ebb2",
+      "included": "de582ed7047ffe885a6cd2a211aea4eb1bb6e149fe7b676a993d7a697f9ff5ad"
+    },
+    "halo/configs/grpo.py": {
+      "measured": "185db4c3b199b0728f1e35bb25b754169fde6db55cc6b1dbd8183729ab439e99",
+      "included": "eecdd39b8a1d46cb337c58be9f04d806c900796f012615fead5d5241cb687765"
+    },
+    "halo/distributed/expert_parallel/deepep/dispatcher.py": {
+      "measured": "80dd8a0e1713981632e9a94645da307a66f495fd7fa2326359989252826e588a",
+      "included": "dba1108e44659a1d0c3e82dc87e45bcb734202e69fa1541ca09ec4beda696cf7"
+    },
+    "halo/distributed/expert_parallel/families/gpt_oss.py": {
+      "measured": "dc3b4106e791adf99aafe51e8a2132b18ed5426beb7843b3fb1d1316080ade25",
+      "included": "966afc767c67843308f19379f20afde89143bb416e7f3f565f3041826bb277c4"
+    },
+    "halo/distributed/expert_parallel/families/muse_spark.py": {
+      "measured": "ce384ff3746023915c35266542ac065d0c7dc618bd795eb67192e45e6213424a",
+      "included": "d1904608bd1fefa3267e89d21affab7923fac6218e7080d543b58b3a926a570a"
+    },
+    "halo/distributed/expert_parallel/families/nemotron_h.py": {
+      "measured": "d43270dfc70593c8cde2d5f452a337931146e1765298e0ab2135f845a265e02b",
+      "included": "d4b41196b77b484af8752dcc5d38c65f65f3816bd82e3283a8a46fbbf5cfdce0"
+    },
+    "halo/distributed/expert_parallel/moe_layer/compute.py": {
+      "measured": "063ec2f583885b7972d725b73f9cd2fc9574095e4ff1249118f7bbbf88ac65d4",
+      "included": "76b8bb2168ec4b6b2860c71ef40de16148d642cbf3f6eba063648c091f17a781"
+    },
+    "halo/distributed/expert_parallel/moe_layer/layer.py": {
+      "measured": "2c880076ba0633b3050c6e020b51f5c6ff4c07409569ed16ba55c1b577ed9059",
+      "included": "53f6f8b17b73b51bf65f0e0825390b2ca5cca404e947ff4335ab77bc7983644a"
+    },
+    "halo/kernels/fla_launch.py": {
+      "measured": "5144347d6a309467f6c32d429358e2038d47b99eb55d593db0c026e485f40117",
+      "included": "5931f1d6bade94e16ef3df754da0226ad8a5b50de54396ae3efd098c2caa07d5"
+    },
+    "halo/kernels/fla_sm100_guard.py": {
+      "measured": "9a0d4cdedd22f98588fccf1b3c3e943dcbe9a6797a474bb4647661ddbe8f293f",
+      "included": "9a0d4cdedd22f98588fccf1b3c3e943dcbe9a6797a474bb4647661ddbe8f293f"
+    },
+    "halo/kernels/gated_delta_backward.py": {
+      "measured": "6f1a44a34bd532258a38ee0e9bb49219b652beafcdea7425a705fa64ecd941d7",
+      "included": "0528f8d311d3f18416c40406fb5b369a647be669892e8bb3127b65f8cc398091"
+    },
+    "halo/kernels/moe_permute.py": {
+      "measured": "594963ca6eb629b5b5fd5f9a02bb72b359eeb304c7628a952ffe658101bef902",
+      "included": "4fab2595c53b81d2df9bf6a37919fb90a1a224273648c3c7254527124257e599"
+    },
+    "halo/kernels/nemotron_mamba.py": {
+      "measured": "01750df143cff989505d362abd0eff29eeaf91b6f6d0fb723393533dc3a8aafd",
+      "included": "57546cde8055a244c73662b8ed42cc436efe8ed4e23f219846da112153a9701c"
+    },
+    "halo/kernels/scalar_gated_dqkg.py": {
+      "measured": "b01f41b75715499dc41a11fa792c0389ab25c45e56dee28d3148a94ae05f2764",
+      "included": "2980503e03ea30f210497e09e5ae819165858b57d055972798b3456db9329a09"
+    },
+    "halo/model_loading/finalization.py": {
+      "measured": "76a600613f2a17313e8f24cb65932006e6c030f2770df1027c09c2f6895e738f",
+      "included": "1b8bac623a74831c3ded38898ddedecfb5d66863c5a0ae2ef44ebd70a7edbe08"
+    },
+    "halo/model_loading/liger/family_specs.py": {
+      "measured": "f5a1481cbebf8dac094881220cbeceb633c8f044189cef32a0011ddcdb2b140b",
+      "included": "88fcd6cadb076aa39351a7f67097f9440454c99c3e2171fece252a56b58bcaf6"
+    },
+    "halo/model_loading/model_preparation.py": {
+      "measured": "42ec53cabac38e5434ac0b972d4126b0b4740f21b17f38acc5086fd1a669a65d",
+      "included": "6ad53ae51761da5a4a2f81759591244e1ab7798603635d6804dd844cbf8d07aa"
+    },
+    "halo/models/families/mistral4.py": {
+      "measured": "93fdf748e7a42c4970d413dd559b54fcd2cc4a5a5773d8dc3ac624ba2fb84aaa",
+      "included": "93fdf748e7a42c4970d413dd559b54fcd2cc4a5a5773d8dc3ac624ba2fb84aaa"
+    },
+    "halo/models/families/nemotron_h.py": {
+      "measured": "c6d5b623aee0c814b7a345cc3e17eb1368347550471740a738c597254573a530",
+      "included": "27c1c38b28f664cd3c67af4fd7d6811b51c4104dc928ddfb1a3ebe6fc5640639"
+    },
+    "halo/models/gradient_checkpointing.py": {
+      "measured": "94a6dee632e25a9d956486eec374c7ba49de4791c5f41c3e8db46082a3b3de1a",
+      "included": "4eb12c8e4d6d95cf1c67944648dfd59dbf2a837670fa10e687efdb7eaadebb21"
+    },
+    "halo/models/recompute_terminal.py": {
+      "measured": "7a7774c51b338a1bf4797ca705286e6b1bb28aa193eec910bbed9cf8bcc0c2bb",
+      "included": "7529b5703e0fb92ca766c3a95e2d3eb935845f8eb7e53f305639dea27b723a5a"
+    },
+    "halo/optimizers/adamw_bf16.py": {
+      "measured": "3bf6f53e423a92980dd985cd8195e31aeb9947c6ab42fe6265df1354bbfdf76d",
+      "included": "42f7d8433782310611b7a82f277624da5678efbcb76cf64479e25c568be173f1"
+    },
+    "halo/trainers/distributed_trainer.py": {
+      "measured": "5f88b5cdef148eaf589747443a62ea674c4d00aead42c42e46135095ed0712c6",
+      "included": "44f402cb672175d46e8e6f9619c42b21020ca650a2136c3dd5ec5744d67d84c5"
+    },
+    "halo/trainers/grpo/logprob_scoring.py": {
+      "measured": "f1b7438abcfa1b26c49c25b3c7084defa85b5314aeb7d9dd3b9fdc9836868f67",
+      "included": "d244a7655f4418579859ca469c03210a86ae34d4a1d63b54ba8123f4a6838250"
+    },
+    "halo/trainers/grpo/offline/offline_rules.py": {
+      "measured": "4996492d0e7d17a5fc46b90ddb3cc5f59123a0280177fc6b124eac3bd545eb7b",
+      "included": "0a664382163d0c77bcf68f2de567eba6f41399fdb1f2ffe673587904a6e05ac0"
+    },
+    "halo/trainers/grpo/offline/recompute_skip.py": {
+      "measured": "921e41f8ce18a84358468523ad5c06eea193c22d6f14d61901d8dc51069329f8",
+      "included": "0c5880f3379c386a0b7c656110efd7c001a26f01de3295eb0ca02de0acc26569"
+    },
+    "halo/trainers/grpo/offline/trainer.py": {
+      "measured": "e882cacf032d4d611254c8d10de0e975af6fdf1b9fb46c737c39002b111c3f5f",
+      "included": "37eac311499847bf40059ab8859a2efb7deb567b36394e19febff33e19a7ddda"
+    },
+    "scripts/training/grpo/offline.py": {
+      "measured": "e6728a1287c3230de57f06bf32f0a9939e09226f216887b5207fdba1c2334e87",
+      "included": "9e2adada96e45340020a03b363420b79310be608e433250a421ff7986e8dda4a"
+    }
+  },
+  "launches": {
+    "6144x8": {
+      "warm_up_s": {
+        "base": 317.6,
+        "head": 302.1
+      },
+      "median_s": {
+        "base": 296.5,
+        "head": 185.9
+      },
+      "median_ratio": 1.594943518020441,
+      "warm_up_and_first_pair_s": 1101.8000000000002
+    }
+  },
+  "dispatcher": {
+    "triton": "3.6.0",
+    "calls": 7,
+    "exact": [
+      {
+        "control": true,
+        "checked": 2713920
+      },
+      {
+        "control": false,
+        "checked": 2713920
+      }
+    ],
+    "relative_rms": {
+      "dense_partial_chunk_k_first": {
+        "dq": 0.0023981724718583125,
+        "dk": 0.002390793046189832,
+        "dg": 0.0014450856730795008
+      },
+      "dense_partial_chunk_v_first": {
+        "dq": 0.002348439846862859,
+        "dk": 0.002375120261046378,
+        "dg": 0.0016990106775011413
+      },
+      "packed_empty_segment_k_first": {
+        "dq": 0.0023370522000223954,
+        "dk": 0.0023154810787025817,
+        "dg": 0.0015988558732004095
+      },
+      "packed_v_first": {
+        "dq": 0.0023562528177180166,
+        "dk": 0.002346884123524555,
+        "dg": 0.0014494643444818622
+      },
+      "lightning": {
+        "dq": 0.0023468244840599735,
+        "dk": 0.00234541179395271,
+        "dg": 0.0016165716778686217
+      }
+    }
+  },
+  "mamba": {
+    "checks": {
+      "the_conv_kernel_runs": true,
+      "a_document_equals_itself_alone[even]": true,
+      "a_document_equals_itself_alone[skewed]": true,
+      "a_document_equals_itself_alone[short]": true,
+      "upstreams_scan_refuses_the_marker": true,
+      "the_grouped_body_equals_upstreams": true,
+      "the_fused_scan_tracks_the_eager_documents[even]": true,
+      "the_fused_scan_tracks_the_eager_documents[skewed]": true,
+      "the_fused_scan_tracks_the_eager_documents[short]": true,
+      "every_gc_mode_equals_no_gc[reentrant=True-whole_row]": true,
+      "every_gc_mode_equals_no_gc[reentrant=True-documents]": true,
+      "every_gc_mode_equals_no_gc[reentrant=False-whole_row]": true,
+      "every_gc_mode_equals_no_gc[reentrant=False-documents]": true,
+      "the_recompute_stays_under_its_bar[8192]": true,
+      "the_recompute_stays_under_its_bar[32768]": true
+    },
+    "metrics": {
+      "layer_ms[whole_row]": 18.954221000001326,
+      "layer_ms[even]": 19.481590999987475,
+      "layer_ms[skewed]": 19.473593000014944,
+      "layer_ms[short]": 19.418758999989905
+    }
+  },
+  "plan_messages": [
+    [
+      "52 layers recomputed at 5457 tokens on rank 0; at that size 52 run uncheckpointed, in 59.03 GiB of room over the measured peak of 35.84 GiB (every layer would keep 42.84 GiB with margin)."
+    ],
+    [
+      "52 layers recomputed at 5457 tokens on rank 0; at that size 52 run uncheckpointed, in 59.03 GiB of room over the measured peak of 35.84 GiB (every layer would keep 42.84 GiB with margin)."
+    ],
+    [
+      "52 layers recomputed at 5457 tokens on rank 0; at that size 52 run uncheckpointed, in 59.03 GiB of room over the measured peak of 35.84 GiB (every layer would keep 42.84 GiB with margin)."
+    ]
+  ]
+}

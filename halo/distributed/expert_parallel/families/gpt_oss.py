@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """EP layer for GptOss MoE (interleaved fused experts with bias)."""
 
 from __future__ import annotations
@@ -142,21 +143,32 @@ class EPGptOssMoELayer(EPMoELayerBase):
         offs: torch.Tensor,
         sorted_expert_ids: torch.Tensor,
         output_dtype: torch.dtype,
+        *,
+        routing_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Three grouped GEMM calls (gate, up, down) with de-interleaved weights, each plus its expert bias."""
+        """Three grouped GEMM calls (gate, up, down) with de-interleaved weights, each plus its expert bias.
+        ``routing_weights``, where given, scale the activation and the down projection's bias alike."""
         gate_attr, up_attr = self._deinterleaved_gate_up_attrs()
         gate = self._grouped_proj_with_bias(sorted_tokens, gate_attr, offs, output_dtype, sorted_expert_ids)
         up = self._grouped_proj_with_bias(sorted_tokens, up_attr, offs, output_dtype, sorted_expert_ids)
-        gated = self._gptoss_glu(gate, up)
-        return self._grouped_proj_with_bias(gated.to(output_dtype), "down_proj", offs, output_dtype, sorted_expert_ids)
+        gated = self._activate(self._gptoss_glu, routing_weights, gate, up)
+        return self._grouped_proj_with_bias(
+            gated.to(output_dtype), "down_proj", offs, output_dtype, sorted_expert_ids, routing_weights
+        )
 
     def _grouped_proj_with_bias(
-        self, x: torch.Tensor, weight_attr: str, offs: torch.Tensor, out_dtype: torch.dtype, eids: torch.Tensor
+        self,
+        x: torch.Tensor,
+        weight_attr: str,
+        offs: torch.Tensor,
+        out_dtype: torch.dtype,
+        eids: torch.Tensor,
+        routing_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
         out = self._expert_proj(x, weight_attr, offs, out_dtype)
         bias = getattr(self, f"{weight_attr}_bias", None)
         # MoEExpertBiasGather's backward is an atomic-free GEMM: index_add's value, no bf16 atomic.
-        return out if bias is None else out + MoEExpertBiasGather.apply(bias, eids)
+        return out if bias is None else out + MoEExpertBiasGather.apply(bias, eids, routing_weights)
 
     def _warm_expert_activation(self, gate_up: torch.Tensor) -> torch.Tensor:
         """Every path runs the same Triton kernel and differs only in how the halves reach it: grouped-GEMM and ETP

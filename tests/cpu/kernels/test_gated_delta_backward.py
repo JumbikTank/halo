@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The torch gated chunk backward Halo registers with fla for the calls fla refuses on SM90 under Triton 3.4.0 to 3.7.0:
 when fla selects it, that its dispatch reaches it instead of the refusing kernel, and that its gradients are those of
 the chunk forward and of the token-by-token gated delta rule."""
@@ -14,6 +15,7 @@ import triton
 from fla import backends as fla_backends
 from fla.ops.common import chunk_o
 from fla.ops.common.backends.tilelang import CommonTileLangBackend
+from torch._subclasses.fake_tensor import FakeTensorMode
 
 from halo.kernels import gated_delta_backward
 from halo.kernels.fla_launch import apply_fla_launch_options
@@ -186,6 +188,37 @@ def test_ungated_calls_are_refused():
     inputs = _inputs(batch=1, length=8, heads=1, value_heads=1, chunks=1)
     with pytest.raises(ValueError, match="per-token gate"):
         chunk_bwd_dqkwg_torch(inputs["q"], inputs["k"], inputs["v"], inputs["do"], inputs["h"], inputs["dh"])
+
+
+@pytest.mark.parametrize("packed", [False, True], ids=["dense_partial_chunk", "packed_without_chunk_indices"])
+def test_the_backward_never_reads_a_tensor_value_on_the_host(packed):
+    """Each step's shape follows from the arguments' sizes alone: boolean-mask indexing, ``.item()`` or a
+    ``repeat_interleave`` sized by its counts would each wait on the device. Fake tensors carry no values, so any such
+    step raises under them."""
+    if packed:
+        inputs = _inputs(batch=1, length=40, heads=2, value_heads=4, chunks=6, seed=2)
+        inputs["cu_seqlens"], chunk_size = torch.tensor([0, 5, 21, 40]), 8
+    else:
+        inputs, chunk_size = _inputs(batch=2, length=37, heads=2, value_heads=4, chunks=3, seed=6), 16
+    expected = chunk_bwd_dqkwg_torch(**inputs, chunk_size=chunk_size)
+    with FakeTensorMode() as mode:
+        got = chunk_bwd_dqkwg_torch(**{name: mode.from_tensor(t) for name, t in inputs.items()}, chunk_size=chunk_size)
+    assert [tuple(t.shape) for t in got] == [tuple(t.shape) for t in expected]
+
+
+@pytest.mark.parametrize("dtype", gated_delta_backward._TENSOR_CORE_DTYPES)
+def test_products_of_tensor_core_operands_are_exact_in_fp32(dtype):
+    """The premise of multiplying these tiles on tensor cores into fp32: every product of two such values that lies in
+    fp32's normal range is exact there, so such a GEMM differs from the fp32 one of upcast operands in summation order
+    alone. Random bit patterns cover every exponent; float64 holds each product exactly."""
+    bits = torch.randint(-(2**15), 2**15, (2, 1 << 20), dtype=torch.int16, generator=torch.Generator().manual_seed(0))
+    a, b = bits.view(dtype).double()
+    products = a * b
+    magnitude = products.abs()
+    fp32 = torch.finfo(torch.float32)
+    normal = torch.isfinite(products) & (magnitude >= fp32.tiny) & (magnitude <= fp32.max)
+    assert normal.sum() > len(products) // 4
+    assert torch.equal(products[normal].float().double(), products[normal])
 
 
 def _registry_backends() -> dict:

@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Distributed offline GRPO: group-relative policy optimization over pre-computed completions and rewards."""
 
 from functools import partial
@@ -32,9 +33,14 @@ from halo.entrypoints.script import (
     with_distributed_teardown,
 )
 from halo.model_loading.parallel.frozen_models import load_frozen_reference_model
+from halo.model_loading.parallel.model_source import fetch_checkpoint_config
 from halo.model_loading.parallel.peft_setup import configure_adapter_training, wraps_in_peft_model
+from halo.models.attention.selection import preferred_flash_impl
 from halo.runtime.collectives import barrier
-from halo.trainers.grpo.offline.offline_rules import reject_unsupported_reference_input
+from halo.trainers.grpo.offline.offline_rules import (
+    packed_rows_refusal_before_load,
+    reject_unsupported_reference_input,
+)
 from halo.trainers.grpo.offline.trainer import OfflineGRPOTrainer
 
 
@@ -120,6 +126,22 @@ def main():
     requested_attn = default_padded_attn_implementation(
         model_config, sinks_reset=args.reset_sinks, context_parallel=parallelism_config.is_cp_mode
     )
+    # SDPA reads no varlen set, so it would keep unpacked the rows the chunked scorer packs: off Blackwell, where the gate
+    # admits the checkpoint but for its attention, the loader's flash pick (FA3 on Hopper) replaces it. On Blackwell an
+    # SDPA default is the checkpoint's own refusal of FA4's varlen kernels, and stays.
+    if (
+        requested_attn == "sdpa"
+        and preferred_flash_impl() != "flash_attention_4"
+        and model_config.attn_implementation is None
+        and offline_grpo_config.use_chunked_grpo_logprobs
+        and packed_rows_refusal_before_load(
+            fetch_checkpoint_config(model_config, tag="offline_grpo_packed_rows"),
+            parallelism_config,
+            moe_balancing=args.moe_balancing,
+        )
+        is None
+    ):
+        requested_attn = None
     model, tokenizer = load_model_and_tokenizer(
         context, offline_grpo_config, model_config, args, attn_default=requested_attn
     )

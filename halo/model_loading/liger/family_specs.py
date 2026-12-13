@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Per-family Liger coverage. A role is listed only where the kernel reproduces the family's forward bit-for-bit;
 anything else is left off with the reason recorded here, since a different activation or normalization changes the
 model."""
@@ -182,7 +183,8 @@ LIGER_FAMILY_SPECS: tuple[LigerFamilySpec, ...] = (
         gated_rms_norm=("Glm5NextTextRMSNormGated",),
     ),
     # Nemotron-H, whose `nemotron_h_omni` composite resolves here through `text_config` and keeps its tower's stock head.
-    # `NemotronHRMSNormGated` reduces per group, which the fused gated kernel cannot express. No GLU: its experts and
+    # `NemotronHRMSNormGated` reduces per group, which the fused gated kernel cannot express; the family patch runs its
+    # own grouped kernel on CUDA (`halo/kernels/nemotron_mamba.py`). No GLU: its experts and
     # `NemotronHMLP` have no gate half. Its attention takes no rotary. FLCE by default, as the `[B*S, 131072]` plane binds.
     LigerFamilySpec(
         model_types=("nemotron_h",),

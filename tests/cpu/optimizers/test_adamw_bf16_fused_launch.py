@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The fused AdamWBF16 launch: its host tables, and its kernel against the per-parameter one. In a fresh process,
 since ``TRITON_INTERPRET`` is read at kernel definition."""
 
@@ -72,6 +73,68 @@ import os
 os.environ["TRITON_INTERPRET"] = "1"
 from tests.common.adamw_bf16_reference import first_step_eager_mismatches
 print({_FIRST_STEP_MARKER!r} + "|".join(first_step_eager_mismatches()))
+"""
+_LAUNCH_WIDTH_MARKER = "ADAMW_LAUNCH_WIDTH_MISMATCHES:"
+# AdamWBF16.step end to end on sm_90's launch width and on sm_120's one tensor per launch: ragged sizes (empty,
+# sub-block, multi-program), grads at odd offsets of a shared buffer for a second specialization, a deferred scale and
+# a param skipping a step.
+_LAUNCH_WIDTH_PROBE = f"""
+import os
+os.environ["TRITON_INTERPRET"] = "1"
+import torch
+from halo.optimizers import adamw_bf16
+
+class _CudaParameter(torch.nn.Parameter):
+    @property
+    def is_cuda(self):
+        return True
+
+torch.Tensor.pin_memory = lambda self: self
+widths = []
+launch = adamw_bf16._launch_fused
+def _recording_launch(updates, *args):
+    widths.append(len(updates))
+    return launch(updates, *args)
+adamw_bf16._launch_fused = _recording_launch
+SIZES = [0, 1, 3, 1023, 1024, 1025, 4099, 2 * 1024 + 7, *(1 + 37 * i for i in range(24)), 35 * 1024 + 5]
+
+def run(capability):
+    torch.cuda.get_device_capability = lambda device: capability
+    adamw_bf16._tensors_per_launch.cache_clear()
+    widths.clear()
+    generator = torch.Generator().manual_seed(0)
+    params = [_CudaParameter(torch.randn(n, generator=generator).bfloat16()) for n in SIZES]
+    initial = [p.detach().clone() for p in params]
+    optimizer = adamw_bf16.AdamWBF16([(f"w{{i}}", p) for i, p in enumerate(params)], lr=1e-2, weight_decay=0.1)
+    for step in range(3):
+        shared = torch.randn(sum(SIZES) + len(SIZES), generator=generator).bfloat16()
+        cursor = 1
+        for i, p in enumerate(params):
+            if i % 2:
+                p.grad = shared.narrow(0, cursor, p.numel())
+                cursor += p.numel() + 1
+            else:
+                p.grad = torch.randn(p.numel(), generator=generator).bfloat16()
+        params[5].grad = None if step == 1 else params[5].grad
+        if step == 1:
+            optimizer.defer_grad_scale(torch.tensor(0.3))
+        optimizer.step()
+    if any(torch.equal(p, q) for p, q in zip(params, initial, strict=True) if p.numel()):
+        findings.append(f"a param did not move at {{capability}}: the comparison would be blind")
+    states = [optimizer.state[p][key] for p in params for key in ("exp_avg", "exp_avg_sq")]
+    return [p.detach().clone() for p in params] + [s.clone() for s in states], list(widths)
+
+findings = []
+wide, wide_widths = run((9, 0))
+lone, lone_widths = run((12, 0))
+if max(wide_widths) < 2:
+    findings.append(f"sm_90 stepped one tensor per launch: {{wide_widths}}")
+if max(lone_widths) != 1:
+    findings.append(f"sm_120 stepped several tensors in one launch: {{lone_widths}}")
+for i, (a, b) in enumerate(zip(wide, lone, strict=True)):
+    if not torch.equal(a.view(torch.int16), b.view(torch.int16)):
+        findings.append(f"output {{i}} differs between the launch widths")
+print({_LAUNCH_WIDTH_MARKER!r} + "|".join(findings))
 """
 _TARGETS = tuple(GPUTarget("cuda", arch, 32) for arch in (90, 100, 103))
 # Hopper, the two Blackwell capabilities the multi-tensor launch is gated to, and two Blackwell ones outside it.
@@ -342,9 +405,9 @@ def test_fused_update_carries_its_param_step_scalars_and_seed():
 
 
 @pytest.mark.parametrize("major_minor", _CAPABILITIES, ids=lambda c: f"sm{c[0]}{c[1]}")
-def test_only_sm100_and_sm103_launch_many_tensors_at_once(capability, major_minor):
+def test_only_sm90_sm100_and_sm103_launch_many_tensors_at_once(capability, major_minor):
     capability(major_minor)
-    expected = _MAX_TENSORS_PER_LAUNCH if major_minor in {(10, 0), (10, 3)} else 1
+    expected = _MAX_TENSORS_PER_LAUNCH if major_minor in {(9, 0), (10, 0), (10, 3)} else 1
     assert _tensors_per_launch(torch.device("cuda", 0)) == expected
 
 
@@ -352,10 +415,10 @@ def test_only_sm100_and_sm103_launch_many_tensors_at_once(capability, major_mino
     ("parameter", "major_minor", "named_step"),
     [
         (_CudaParameter, (10, 3), f"(SR, fused Triton step, up to {_MAX_TENSORS_PER_LAUNCH} per launch)"),
-        (_CudaParameter, (9, 0), "(SR, fused Triton step, up to 1 per launch)"),
+        (_CudaParameter, (12, 0), "(SR, fused Triton step, up to 1 per launch)"),
         (nn.Parameter, (10, 3), "(SR, eager step)"),
     ],
-    ids=["sm103", "sm90", "off_cuda"],
+    ids=["sm103", "sm120", "off_cuda"],
 )
 def test_the_build_line_names_the_step_the_bf16_params_take(capability, caplog, parameter, major_minor, named_step):
     """The launch width moves step time between GPUs."""
@@ -371,7 +434,7 @@ def test_the_build_line_names_the_step_the_bf16_params_take(capability, caplog, 
     assert named_step in line, line
 
 
-@pytest.mark.parametrize("major_minor", [(10, 0), (9, 0)], ids=["sm100", "sm90"])
+@pytest.mark.parametrize("major_minor", [(10, 0), (9, 0), (12, 0)], ids=["sm100", "sm90", "sm120"])
 def test_step_launches_full_chunks_from_each_steps_tensors(monkeypatch, capability, major_minor):
     """Grads reallocated between steps (an FSDP2 reshard) are addressed where they now live."""
     capability(major_minor)
@@ -407,13 +470,13 @@ def test_step_launches_full_chunks_from_each_steps_tensors(monkeypatch, capabili
 
         aligned = [id(p) for p, n in zip(params, sizes, strict=True) if n == 32]
         odd = [id(p) for p, n in zip(params, sizes, strict=True) if n == 33]
-        if major_minor == (10, 0):
+        if major_minor in {(10, 0), (9, 0)}:
             cap = _MAX_TENSORS_PER_LAUNCH
             expected = [aligned[:cap], aligned[cap : 2 * cap], odd]
         else:
             expected = [[id(p)] for p, n in zip(params, sizes, strict=True) if n]
         assert [[id(update.param) for update in updates] for updates, _, _, _ in launches] == expected, step
-        width = _MAX_TENSORS_PER_LAUNCH if major_minor == (10, 0) else 1
+        width = _MAX_TENSORS_PER_LAUNCH if major_minor in {(10, 0), (9, 0)} else 1
         assert {table_size for *_, table_size in launches} == {width}, "every launch searches the device's full table"
         assert all(
             launched is None if scale is None else torch.equal(launched, scale) for _, _, launched, _ in launches
@@ -581,6 +644,11 @@ def test_fused_first_step_lands_where_float64_adamw_does_interpreted():
 def test_fused_first_step_matches_the_eager_step_interpreted():
     """At beta2 0.99999, against the eager step, which takes 1 - beta from the float64 betas."""
     assert probe_findings(_FUSED_VS_EAGER_PROBE, _FIRST_STEP_MARKER) == []
+
+
+def test_sm90_multi_tensor_step_matches_one_tensor_per_launch_interpreted():
+    """The whole optimizer step on sm_90's 256-wide launches writes the bits one tensor per launch does."""
+    assert probe_findings(_LAUNCH_WIDTH_PROBE, _LAUNCH_WIDTH_MARKER) == []
 
 
 if __name__ == "__main__":

@@ -1,13 +1,16 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The post-load finalization every load path runs once weights sit on their final device."""
 
 import logging
 from collections.abc import Callable
 
 import torch.nn as nn
+import transformers.models.nemotron_h.modeling_nemotron_h as nemotron_modeling
 import triton
 from fla import backends as fla_backends
 
 from halo.kernels.fla_launch import apply_fla_launch_options, warm_fla_l2norm
+from halo.kernels.fla_sm100_guard import install_fla_sm100_autotune_guard
 from halo.kernels.gated_delta_backward import uses_torch_gated_backward
 from halo.log import warn_once
 from halo.model_loading.buffer_repair import apply_buffer_repairs, is_lightning_attention
@@ -70,7 +73,8 @@ def _has_gated_chunk_backward_layers(model: nn.Module) -> bool:
     off the config, and Ring's Lightning-Attention-2 layers, found by module because Ling 3.0 declares the same layer
     groups and its KDA backward never calls that kernel."""
     return has_gated_delta_net_layers(getattr(model, "config", None)) or any(
-        map(is_lightning_attention, model.modules())
+        is_lightning_attention(module) or isinstance(module, nemotron_modeling.NemotronHMamba2Mixer)
+        for module in model.modules()
     )
 
 
@@ -87,7 +91,8 @@ def _warn_on_torch_gated_backward(model: nn.Module) -> None:
             "backward of a linear-attention layer raises: unset it to train."
             if fla_backends._DISPATCH_DISABLED
             else "the linear-attention layers' backward runs that kernel in torch, unless fla's TileLang backend "
-            "accepts the call."
+            "accepts the call; a scalar-gated, ungrouped call at scale 1 (Nemotron-H's Mamba scan) runs Halo's "
+            "Triton dq/dk/dg kernel instead unless HALO_FLA_TORCH_GATED_BACKWARD=1."
         )
         warn_once(
             logger,
@@ -134,6 +139,7 @@ def finalize_loaded_model(
     _retie_shared_weights(model)
     _warn_on_idle_mtp_tail(model)
     apply_fla_launch_options()
+    install_fla_sm100_autotune_guard()
     _warn_on_torch_gated_backward(model)
     attach_external_tables(model, weights_dir, checkpoint_name)
     warm_registered_kernels(model)

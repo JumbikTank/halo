@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Nemotron-H's family contract against the real ``NemotronHMoE``: gateless experts on a latent the wire carries, a
 router scoring in fp32 from bf16 weights, and a selection bias at the release's scale, where bf16 erases it."""
 
@@ -11,7 +12,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 from torch import nn
+from torch._dynamo.utils import counters
 from transformers import NemotronHConfig, NemotronHForCausalLM
+from transformers.activations import ReLUSquaredActivation
 from transformers.models.nemotron_h.modeling_nemotron_h import NemotronHMoE
 from trl.trainer.utils import selective_log_softmax
 
@@ -19,9 +22,14 @@ from halo.checkpoint.parallel.ep import _reject_unmergeable_hub_keys
 from halo.distributed.context_parallel.config import CPConfigError
 from halo.distributed.context_parallel.model_rules import reject_unsupported_ulysses_model
 from halo.distributed.expert_parallel.deepep.capacity import padded_wire_hidden
+from halo.distributed.expert_parallel.families import nemotron_h as nemotron_h_ep
 from halo.distributed.expert_parallel.families.nemotron_h import EPNemotronHMoELayer
 from halo.distributed.expert_parallel.families.roster import MOE_LAYER_MAP
-from halo.distributed.expert_parallel.moe_layer.layer import named_ep_layers
+from halo.distributed.expert_parallel.moe_layer.layer import (
+    SHARED_OVERLAP_ENV,
+    named_ep_layers,
+    resolve_shared_overlap,
+)
 from halo.distributed.expert_parallel.parallelize import apply_ep_layers, ep_claimed_blocks
 from halo.distributed.tensor_parallel.parallelize_attention import reject_unshardable_tp_model
 from halo.models.moe.balancing import accepts_native_balancing_bias, resolve_balancing_mode, severs_aux_loss
@@ -200,6 +208,54 @@ def test_every_parameter_gradient_matches_the_block(dtype):
         assert (got - want).abs().max().item() <= _RELATIVE_BAND * want.abs().max().item(), name
 
 
+@pytest.mark.parametrize(
+    ("declared", "env", "overlap"),
+    [(True, None, True), (False, None, False), (True, "0", False), (False, "1", True)],
+    ids=["release_on", "release_off", "env_off", "env_on"],
+)
+def test_the_release_config_decides_the_shared_overlap_unless_the_env_says(monkeypatch, declared, env, overlap):
+    """The kit pins a row's environment, so a release's own ``moe_shared_expert_overlap`` turns it on."""
+    if env is None:
+        monkeypatch.delenv(SHARED_OVERLAP_ENV, raising=False)
+    else:
+        monkeypatch.setenv(SHARED_OVERLAP_ENV, env)
+    block = _block()
+    block.config.moe_shared_expert_overlap = declared
+    assert EPNemotronHMoELayer(block, single_process_ep_config(E))._shared_overlap is overlap
+    assert resolve_shared_overlap(nn.Linear(2, 2)) is (env == "1"), "a block without the field follows the env alone"
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32], ids=["bf16", "fp32"])
+def test_the_release_default_runs_the_shared_expert_first_and_changes_no_bit(monkeypatch, dtype):
+    """By default the shared leg now runs before the dispatch (on CUDA beside it), so autograd meets its nodes in
+    another order. Every gradient buffer that order touches sums two terms (the layer input's: the flattened view and
+    the shared expert; the flattened input's: router and latent projection), and a two-term sum commutes exactly, so
+    the output and every gradient keep their bits. A third consumer of the layer input would break this."""
+    monkeypatch.delenv(SHARED_OVERLAP_ENV, raising=False)
+    _, overlapped = _wrapped_block(dtype)
+    _, stock = _wrapped_block(dtype)
+    stock._shared_overlap = False
+    order = []
+    for name in ("_shared_expert_output", "_dispatch_compute_combine"):
+        original = getattr(overlapped, name)
+        monkeypatch.setattr(overlapped, name, lambda *a, _o=original, _n=name, **k: order.append(_n) or _o(*a, **k))
+
+    results = []
+    for layer in (overlapped, stock):
+        tokens = _tokens(dtype).requires_grad_()
+        output = layer(tokens)
+        output.float().pow(2).sum().backward()
+        results.append((output, tokens.grad, dict(layer.named_parameters())))
+    assert order == ["_shared_expert_output", "_dispatch_compute_combine"]
+    (output, input_grad, parameters), (stock_output, stock_input_grad, stock_parameters) = results
+    assert torch.equal(output, stock_output) and torch.equal(input_grad, stock_input_grad)
+    assert parameters.keys() == stock_parameters.keys()
+    for name, parameter in parameters.items():
+        got, want = parameter.grad, stock_parameters[name].grad
+        assert (got is None) == (want is None) and (got is None or torch.equal(got, want)), name
+    assert input_grad.abs().max() > 0
+
+
 def test_a_block_with_no_latent_runs_its_experts_on_the_hidden_state():
     """``moe_latent_size`` is optional upstream, and Identity projections hold nothing to replicate."""
     torch.manual_seed(0)
@@ -365,6 +421,58 @@ def test_the_activation_warm_up_runs_with_autocast_off(cuda_autocast_available):
     with torch.amp.autocast("cuda", dtype=torch.bfloat16):
         assert torch.is_autocast_enabled("cuda"), "premise: autocast is on around the warm-up"
         assert layer._warm_expert_activation(tokens).dtype == torch.bfloat16
+
+
+@pytest.fixture
+def relu2_compiled_on_cpu(monkeypatch):
+    """The expert activation compiled on the CPU, from a cold cache."""
+    monkeypatch.setattr(nemotron_h_ep, "COMPILED_DEVICES", ("cpu",))
+    torch._dynamo.reset()
+    yield
+    torch._dynamo.reset()
+
+
+def _bits(tensor: torch.Tensor) -> torch.Tensor:
+    return tensor.view(torch.int16 if tensor.element_size() == 2 else torch.int32)
+
+
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32], ids=["bf16", "fp32"])
+def test_the_compiled_relu2_is_eagers_bit_for_bit(relu2_compiled_on_cpu, dtype):
+    """Forward and backward, NaN, infinities, signed zeros, subnormals and overflowing squares included."""
+    specials = torch.tensor([float("nan"), float("inf"), -float("inf"), -0.0, 0.0, 1e-40, 3e38, -3e38, 2.0**70])
+    generator = torch.Generator().manual_seed(5)
+    values = torch.cat([specials, torch.randn(4087, generator=generator) * 8]).to(dtype).view(512, 8)
+    upstream_grad = torch.cat([specials.flip(0), torch.randn(4087, generator=generator)]).to(dtype).view(512, 8)
+    for grad in (False, True):
+        eager_input, compiled_input = (values.clone().requires_grad_(grad) for _ in range(2))
+        eager = ReLUSquaredActivation()(eager_input)
+        compiled = nemotron_h_ep._compiled_relu2(compiled_input.reshape(-1)).view(values.shape)
+        assert torch.equal(_bits(compiled), _bits(eager))
+        if grad:
+            (eager_grad,) = torch.autograd.grad(eager, eager_input, upstream_grad)
+            (compiled_grad,) = torch.autograd.grad(compiled, compiled_input, upstream_grad)
+            assert torch.equal(_bits(compiled_grad), _bits(eager_grad))
+
+
+def test_the_warm_up_compiles_the_activation_for_every_later_receive(relu2_compiled_on_cpu):
+    """Before the first dispatch, both grad modes (a reentrant checkpoint's forward and recompute): no receive size
+    compiles inside the DeepEP span after it, and each matches eager to the bit."""
+    _, layer = _wrapped_block(torch.bfloat16)
+    layer.ep_size = 2  # a dispatching layer warms its activation
+    layer._warm_expert_kernels(torch.device("cpu"), torch.bfloat16, L, layer.top_k)
+    warmed = counters["stats"]["unique_graphs"]
+    assert warmed >= 2, "the compiled activation, with and without grad"
+    generator = torch.Generator().manual_seed(7)
+    for rows in (1, 7, 300):
+        tokens = torch.randn(rows, M, generator=generator).bfloat16()
+        with torch.no_grad():  # a reentrant checkpoint's first forward
+            assert torch.equal(layer._expert_activation(tokens), F.relu(tokens).square())
+        leaf = tokens.clone().requires_grad_()
+        got = layer._expert_activation(leaf)
+        assert torch.equal(got, F.relu(tokens).square())
+        (got_grad,) = torch.autograd.grad(got, leaf, torch.ones_like(got))
+        assert torch.equal(got_grad, (2 * F.relu(tokens)).bfloat16())
+    assert counters["stats"]["unique_graphs"] == warmed
 
 
 def test_the_export_writes_every_expert_in_the_release_shape():

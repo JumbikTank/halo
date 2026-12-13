@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The atomic-free MoE permute (halo/kernels/moe_permute.py) against the index_select / weighted index_add
 reference, in float64, forward and backward. CPU pins the eager forms."""
 
@@ -157,10 +158,12 @@ class _GroupedPathLayer(StubEPLayerBase):
         self.ep_size = ep_size
         self.experts_per_rank = experts_per_rank
         self._use_grouped_mm = True
+        self._lowp = None
         self.expert_scale = torch.tensor([1.0, 2.0, 3.0], dtype=torch.float64)
 
-    def _grouped_expert_ffn(self, sorted_tokens, offs, sorted_expert_ids, output_dtype):
-        return sorted_tokens * self.expert_scale[sorted_expert_ids, None]
+    def _grouped_expert_ffn(self, sorted_tokens, offs, sorted_expert_ids, output_dtype, *, routing_weights=None):
+        out = sorted_tokens * self.expert_scale[sorted_expert_ids, None]
+        return out if routing_weights is None else out * routing_weights[:, None]
 
 
 @pytest.mark.parametrize(

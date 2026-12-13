@@ -1,4 +1,6 @@
-"""Offline GRPO's construction refusals, run before the trainer loads its model or tokenizes its data."""
+# Modified by the team led by @JumbikTank for the Halo Competition.
+"""Offline GRPO's construction refusals, run before the trainer loads its model or tokenizes its data, and the gate of
+its packed chunked scorer."""
 
 from collections.abc import Mapping
 
@@ -6,8 +8,21 @@ from datasets import Dataset
 
 from halo.data.collators.offline_grpo import REF_PER_TOKEN_LOGPS_COLUMN
 from halo.model_loading.tokenizer_setup import resolve_tokenizer
+from halo.models.attention.gpt_oss_sinks import uses_gpt_oss_sinks
+from halo.models.attention.layout import compressed_layer_types, has_gated_delta_net_layers
+from halo.models.attention.selection import (
+    effective_attn_implementation,
+    fa4_varlen_refusal,
+    is_flash_attn_implementation,
+)
 from halo.models.introspection.context_window import is_bounded_length
-from halo.models.moe.family_specs import attention_reads_row_positions
+from halo.models.moe.config_fields import has_routed_experts
+from halo.models.moe.family_specs import attention_reads_row_positions, find_moe_family_spec_for_config
+from halo.models.segment_markers import (
+    GDN_SEGMENT_AWARE_BACKENDS,
+    find_unmarked_sequence_mixer,
+    packing_isolation_is_measured,
+)
 from halo.runtime.consensus import reject_across_ranks
 from halo.trainers.construction.training_args_overrides import uses_evaluation
 from halo.trainers.grpo.offline.reference import ReferenceMode
@@ -74,6 +89,61 @@ def forwards_rows_alone(args, parallelism_config, config) -> bool:
             f"pipeline_parallel_size to take the per-row scorer."
         )
     return False
+
+
+def packed_rows_refusal(config, parallelism_config, *, rows_alone: bool, moe_balancing: str) -> str | None:
+    """Why the chunked scorer forwards a training micro-batch's rows unpacked; ``None`` when it forwards them as one
+    packed row instead, each row a document whose positions restart at 0 as they do alone, kept apart by the flash
+    varlen set and the family's segment markers. A llama-4 query scale is admitted: it is computed per token from
+    ``position_ids``; a family whose attention reads the row index itself is not. ``rows_alone`` is whether the run
+    would otherwise forward each row alone (:func:`~halo.trainers.grpo.logprob_scoring.rows_forward_densely`); where it
+    takes one padded forward instead, a MoE balancing histogram counts its pad tokens, which a packed row drops."""
+    if (refused := _split_refusal(parallelism_config)) is not None:
+        return refused
+    attn_impl = effective_attn_implementation(config)
+    if not is_flash_attn_implementation(attn_impl):
+        return f"attn_implementation={attn_impl!r} reads no varlen document boundaries"
+    if attn_impl == "flash_attention_4" and (unvalidated := fa4_varlen_refusal(config)) is not None:
+        return f"FA4's varlen kernels are not validated with {unvalidated}"
+    if uses_gpt_oss_sinks(config) and attn_impl != "flash_attention_4":
+        return f"its attention sinks reach no varlen kernel under {attn_impl!r}"
+    return _model_refusal(config, rows_alone=rows_alone, moe_balancing=moe_balancing)
+
+
+def packed_rows_refusal_before_load(config, parallelism_config, *, moe_balancing: str) -> str | None:
+    """:func:`packed_rows_refusal` on a checkpoint config before its model loads on a flash kernel other than FA4: every
+    condition but the kernel, attention sinks refused (only FA4's varlen kernel reads them), and the rows forwarded
+    alone above one row only where the attention reads a row's index
+    (:func:`~halo.trainers.grpo.logprob_scoring.rows_forward_densely`)."""
+    if (refused := _split_refusal(parallelism_config)) is not None:
+        return refused
+    if uses_gpt_oss_sinks(config):
+        return "its attention sinks reach no varlen kernel but FA4's"
+    return _model_refusal(config, rows_alone=attention_reads_row_positions(config), moe_balancing=moe_balancing)
+
+
+def _split_refusal(parallelism_config) -> str | None:
+    pc = parallelism_config
+    if pc.is_tp_mode or pc.is_expert_tp_mode or pc.is_cp_mode or pc.is_pp_mode:
+        return "tensor, context or pipeline parallelism splits the rows"
+    if pc.lowp.enabled:
+        return "low-precision kernels are unchecked on a packed row"
+    return None
+
+
+def _model_refusal(config, *, rows_alone: bool, moe_balancing: str) -> str | None:
+    spec = find_moe_family_spec_for_config(config)
+    if spec is not None and spec.attention_reads_row_positions:
+        return "its attention reads a token's row index"
+    if compressed_layer_types(config):
+        return "its compressed-KV layers pool windows cut at fixed row indices"
+    if not packing_isolation_is_measured(config) or find_unmarked_sequence_mixer(config) is not None:
+        return "its sequence mixers are not known to keep packed documents apart"
+    if has_gated_delta_net_layers(config) and not all(available() for _, available in GDN_SEGMENT_AWARE_BACKENDS):
+        return "its GatedDeltaNet layers lack the segment-aware kernels"
+    if not rows_alone and has_routed_experts(config) and moe_balancing != "none":
+        return f"moe_balancing={moe_balancing!r} counts the pad tokens of the padded forward this run takes"
+    return None
 
 
 def resolve_pp_max_length(args, parallelism_config) -> int | None:

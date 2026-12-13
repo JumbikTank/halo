@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Expert compute for EP MoE layers: GLU combine, per-expert loop and grouped-GEMM paths, weights, kernel warm-up."""
 
 from __future__ import annotations
@@ -10,15 +11,23 @@ import torch.nn as nn
 from transformers.activations import ACT2FN
 
 from halo.distributed.expert_parallel.config import EPConfig
+from halo.env import env_flag
 from halo.kernels.expert_gemm import expert_gemm
 from halo.kernels.fused_glu import GluCombine, fused_glu_enabled, resolve_fused_glu_mul
 from halo.kernels.grouped_mm import GROUPED_MM_SMALL_TILE_DIM
 from halo.kernels.lowp.deepgemm import warm_fp8_wgrad
 from halo.kernels.lowp.frozen_bank import FrozenExpertBank
 from halo.kernels.lowp.spec import LowpSpec
-from halo.kernels.moe_permute import MoEGatherPermute, MoEWeightedUnpermute, warm_permute_kernels
+from halo.kernels.moe_permute import (
+    MoEGatherPermute,
+    MoEWeightedActivation,
+    MoEWeightedUnpermute,
+    MoEWeightedUnreadUnpermute,
+    warm_permute_kernels,
+)
 from halo.kernels.moe_route_sort import RECEIVE_COUNTS_DISAGREE, sort_routing_by_expert, warm_route_sort_kernels
 from halo.models.moe.expert_layout import ExpertLayoutKind
+from halo.models.recompute_terminal import recompute_discards_outputs
 from halo.runtime.ranks import is_global_main_process
 
 logger = logging.getLogger(__name__)
@@ -26,6 +35,9 @@ logger = logging.getLogger(__name__)
 # Tokens the expert-kernel warmup runs. The kernels do not specialize on their row count
 # (``do_not_specialize``), so one count compiles the binary every dispatch size runs.
 _WARMUP_TOKENS = 16
+# ``HALO_MOE_WEIGHTED_ACTIVATION=0`` keeps the routing weight on the expert outputs in the unpermute, which then saves
+# them for the weight gradient, instead of in the activation (``MoEWeightedActivation``).
+_WEIGHTED_ACTIVATION = env_flag("HALO_MOE_WEIGHTED_ACTIVATION", True)
 
 
 class EPExpertComputeMixin:
@@ -51,6 +63,9 @@ class EPExpertComputeMixin:
 
     # Fused GLU-combine kernel, derived from the resolved activation by ``_resolve_activation``; None = eager.
     _fused_glu_mul: Callable[[torch.Tensor, torch.Tensor], torch.Tensor] | None = None
+    # Whether a routed expert's output is linear in its activation, so the routing weight can move into it
+    # (``MoEWeightedActivation``); False where a non-linearity follows the down projection.
+    _EXPERT_OUTPUT_LINEAR_IN_ACTIVATION = True
 
     def set_lowp_compute(self, lowp: LowpSpec, *, weight_cacheable: bool) -> bool:
         """Set this layer's expert-compute precision from ``lowp``; return whether it applies, False on the
@@ -187,22 +202,26 @@ class EPExpertComputeMixin:
         """Run :meth:`_grouped_expert_ffn`, forward and backward, over zero tokens at one row per local expert and at
         one past :data:`GROUPED_MM_SMALL_TILE_DIM`: torch's bf16 grouped GEMM picks its tile by mean rows per group,
         which change with every receive. The backward also covers the expert-bias gather, whose one-hot GEMM cuBLAS
-        picks by receive length. The RNG is restored, since expert-LoRA dropout draws; adapters run even if the first
-        forward has them off, as training does. Under the native fp8 backward each trainable bank's weight gradient
-        also has a kernel for long groups, which these few rows per expert never reach."""
+        picks by receive length, and the routing weights' gradient where the activation takes them. The RNG is
+        restored, since expert-LoRA dropout draws; adapters run even if the first forward has them off, as training
+        does. Under the native fp8 backward each trainable bank's weight gradient also has a kernel for long groups,
+        which these few rows per expert never reach."""
         experts, adapters_enabled = self.experts_per_rank, self._expert_adapters_enabled
         self._expert_adapters_enabled = True
         try:
             trainable = [param for _, param in self.expert_named_params() if param.requires_grad]
+            weighted = self._uses_weighted_activation()
             with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
                 for rows_per_expert in (1, GROUPED_MM_SMALL_TILE_DIM + 1):
                     rows = experts * rows_per_expert
                     tokens = torch.zeros((rows, hidden), device=device, dtype=dtype, requires_grad=True)
                     offs = torch.arange(1, experts + 1, device=device, dtype=torch.int32) * rows_per_expert
                     expert_ids = torch.arange(rows, device=device) // rows_per_expert
+                    weights = torch.zeros(rows, device=device, dtype=dtype, requires_grad=True) if weighted else None
                     with torch.amp.autocast("cuda", dtype=dtype):
-                        out = self._grouped_expert_ffn(tokens, offs, expert_ids, dtype)
-                    torch.autograd.grad(out.sum(), [tokens, *trainable], allow_unused=True)
+                        out = self._grouped_expert_ffn(tokens, offs, expert_ids, dtype, routing_weights=weights)
+                    inputs = [tokens, *trainable, *([weights] if weighted else [])]
+                    torch.autograd.grad(out.sum(), inputs, allow_unused=True)
             if self._lowp is not None and self._lowp.native and self._lowp.backward_precision == "fp8":
                 for _, bank in self._base_expert_named_params():
                     if bank.ndim == 3 and bank.requires_grad:  # [E, K, N]; a bias has no GEMM of its own
@@ -233,6 +252,12 @@ class EPExpertComputeMixin:
             return self._compute_experts_grouped(tokens, experts, weights, output_dtype, recv_counts=recv_counts)
         return self._compute_experts_loop(tokens, experts, weights, output_dtype, recv_counts=recv_counts)
 
+    def _uses_weighted_activation(self) -> bool:
+        """Whether the grouped path applies the routing weights in the activation: the expert output must be linear in
+        it, and a low-precision GEMM's quantization of the activation is not. Independent of grad mode, so a
+        no-grad forward (a reentrant checkpoint's first pass, GRPO's old log-probs) rounds as the training one does."""
+        return _WEIGHTED_ACTIVATION and self._EXPERT_OUTPUT_LINEAR_IN_ACTIVATION and self._lowp is None
+
     def _compute_experts_grouped(
         self,
         tokens: torch.Tensor,
@@ -243,16 +268,31 @@ class EPExpertComputeMixin:
         recv_counts: tuple[int, ...] | None,
     ) -> torch.Tensor:
         """Sort -> :meth:`_grouped_expert_ffn` under autocast -> weighted unpermute. ``F.grouped_mm`` does not autocast,
-        so the FFN casts its weights to ``output_dtype``."""
+        so the FFN casts its weights to ``output_dtype``. Where the layer takes them in the activation, the routing
+        weights go there and the unpermute sums at unit weight, so no ``[S*k, H]`` expert output is saved for their
+        gradient."""
         sorted_tokens, offs, sorted_token_idx, sorted_weights, sorted_expert_ids, inv_map = (
             self._sort_tokens_for_grouped_mm(tokens, experts, weights, recv_counts=recv_counts)
         )
+        sorted_weights = sorted_weights.to(output_dtype)
+        weighted = self._uses_weighted_activation()
 
         with torch.amp.autocast("cuda", dtype=output_dtype):
-            expert_out = self._grouped_expert_ffn(sorted_tokens, offs, sorted_expert_ids, output_dtype)
+            expert_out = self._grouped_expert_ffn(
+                sorted_tokens,
+                offs,
+                sorted_expert_ids,
+                output_dtype,
+                routing_weights=sorted_weights if weighted else None,
+            )
 
-        return MoEWeightedUnpermute.apply(
-            expert_out.to(output_dtype).contiguous(), sorted_weights.to(output_dtype), sorted_token_idx, inv_map
+        # Ones need no gradient, so the unpermute saves no expert output, and multiplying by one is exact.
+        unpermute_weights = torch.ones_like(sorted_weights) if weighted else sorted_weights
+        # A reentrant recompute's combine replays the first pass's result (``DeepEPDispatcher.replays_combine``), so
+        # nothing reads this output.
+        unread = recompute_discards_outputs() and self.dispatcher.replays_combine
+        return (MoEWeightedUnreadUnpermute if unread else MoEWeightedUnpermute).apply(
+            expert_out.to(output_dtype).contiguous(), unpermute_weights, sorted_token_idx, inv_map
         )
 
     def _grouped_expert_ffn(
@@ -261,9 +301,14 @@ class EPExpertComputeMixin:
         offs: torch.Tensor,
         sorted_expert_ids: torch.Tensor,
         output_dtype: torch.dtype,
+        *,
+        routing_weights: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """The expert FFN over tokens sorted by expert; ``offs`` are their int32 group ends."""
-        return self._glu_ffn(sorted_tokens, lambda x, attr: self._expert_proj(x, attr, offs, output_dtype))
+        """The expert FFN over tokens sorted by expert; ``offs`` are their int32 group ends. ``routing_weights``, where
+        given, scale each row's activation (:class:`MoEWeightedActivation`)."""
+        return self._glu_ffn(
+            sorted_tokens, lambda x, attr: self._expert_proj(x, attr, offs, output_dtype), routing_weights
+        )
 
     def _require_recv_counts(self, recv_counts: tuple[int, ...] | None) -> tuple[int, ...]:
         """``recv_counts`` when it holds one count per local expert; at ``ep_size > 1`` it sizes the index reads."""
@@ -374,11 +419,28 @@ class EPExpertComputeMixin:
         """Whether the GLU halves are stored fused as ``gate_up_proj``, not apart (Qwen3, Bailing, any ETP run)."""
         return hasattr(self, "gate_up_proj")
 
-    def _glu_ffn(self, x: torch.Tensor, proj: Callable[[torch.Tensor, str], torch.Tensor]) -> torch.Tensor:
-        """The GLU FFN through ``proj(x, weight_attr)`` on either stored layout, for the loop and grouped paths."""
+    def _glu_ffn(
+        self,
+        x: torch.Tensor,
+        proj: Callable[[torch.Tensor, str], torch.Tensor],
+        routing_weights: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """The GLU FFN through ``proj(x, weight_attr)`` on either stored layout, for the loop and grouped paths, with
+        ``routing_weights`` in the activation where given."""
         if self._stores_fused_glu:
-            return proj(self._glu_combine_packed(proj(x, "gate_up_proj")), "down_proj")
-        return proj(self._glu_combine(proj(x, "gate_proj"), proj(x, "up_proj")), "down_proj")
+            activated = self._activate(self._glu_combine_packed, routing_weights, proj(x, "gate_up_proj"))
+        else:
+            activated = self._activate(self._glu_combine, routing_weights, proj(x, "gate_proj"), proj(x, "up_proj"))
+        return proj(activated, "down_proj")
+
+    @staticmethod
+    def _activate(
+        activation: Callable[..., torch.Tensor], routing_weights: torch.Tensor | None, *inputs: torch.Tensor
+    ) -> torch.Tensor:
+        """``activation(*inputs)``, each row times its routing weight where ``routing_weights`` is given."""
+        if routing_weights is None:
+            return activation(*inputs)
+        return MoEWeightedActivation.apply(activation, routing_weights, *inputs)
 
     def _expert_proj_single(self, idx: int, x: torch.Tensor, weight_attr: str) -> torch.Tensor:
         out = self._expert_base_proj_single(idx, x, weight_attr)

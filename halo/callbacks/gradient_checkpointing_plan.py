@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """``gradient_checkpointing_plan: auto``: measure one fully checkpointed step, agree a lighter policy across the world,
 apply it from the next step, and record it in ``output_dir``, whose unfinished plan floors the next run's."""
 
@@ -82,23 +83,31 @@ CUDA_MEMORY = MemoryReader(
 )
 
 
+class _Untimed:
+    def stop(self) -> None:
+        pass
+
+
 class StepMemoryProbe:
     """One step's :class:`~halo.models.gradient_checkpointing_plan.StepMemory`, from a wrapper on every plan layer's
     checkpoint function, inside the recompute scope it installs: the peak at each micro-step's first backward
     recompute, each recompute's allocation delta, a checkpoint's input size and the peak before the optimizer step.
+    ``layer_recomputes`` keeps, per plan layer index, its latest recompute's delta and the ``span`` timing it.
     transformers checkpoints a layer's ``forward``, inside its module hooks, so only the checkpointed function runs again
     in the recompute. Early stop is off for the step, so a non-reentrant recompute runs to its layer's end."""
 
-    def __init__(self, model, reader: MemoryReader):
+    def __init__(self, model, reader: MemoryReader, span: Callable[[], object] = _Untimed):
         self._reader = reader
+        self._span = span
         self._head_phase_peak = 0
         self._backward_peak: int | None = None
         self._recompute: list[int] = []
+        self.layer_recomputes: dict[int, tuple[int, object]] = {}
         self._layer_input = 0
         self._in_backward_recompute = False
         self._checkpoint_funcs = {layer: layer._gradient_checkpointing_func for layer in plan_layers(model)}
-        for layer, checkpoint in self._checkpoint_funcs.items():
-            layer._gradient_checkpointing_func = self._measuring(checkpoint)
+        for index, (layer, checkpoint) in enumerate(self._checkpoint_funcs.items()):
+            layer._gradient_checkpointing_func = self._measuring(index, checkpoint)
         self._early_stop = torch.utils.checkpoint.set_checkpoint_early_stop(False)
         self._early_stop.__enter__()
         reader.reset_peak()
@@ -126,16 +135,16 @@ class StepMemoryProbe:
             non_torch_bytes=self._reader.non_torch(),
         )
 
-    def _measuring(self, checkpoint: Callable) -> Callable:
+    def _measuring(self, index: int, checkpoint: Callable) -> Callable:
         """``functools.wraps`` keeps the scoped marker and the ``__wrapped__`` chain to the installed ``partial``."""
 
         @functools.wraps(checkpoint)
         def measuring(function: Callable, *args, **kwargs):
-            return checkpoint(functools.partial(self._measure, function), *args, **kwargs)
+            return checkpoint(functools.partial(self._measure, index, function), *args, **kwargs)
 
         return measuring
 
-    def _measure(self, function: Callable, *args, **kwargs):
+    def _measure(self, index: int, function: Callable, *args, **kwargs):
         if not in_backward_pass():
             self._in_backward_recompute = False
             if args and isinstance(args[0], torch.Tensor):
@@ -145,8 +154,11 @@ class StepMemoryProbe:
             self._head_phase_peak = max(self._head_phase_peak, self._reader.peak())
             self._in_backward_recompute = True
         start = self._reader.allocated()
+        span = self._span()
         output = function(*args, **kwargs)
+        span.stop()
         self._recompute.append(self._reader.allocated() - start)
+        self.layer_recomputes[index] = (self._recompute[-1], span)
         return output
 
 

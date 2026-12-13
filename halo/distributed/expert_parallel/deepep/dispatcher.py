@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The DeepEP token dispatcher, its dispatch/combine autograd functions and their checkpoint-recompute replay."""
 
 from __future__ import annotations
@@ -243,6 +244,12 @@ class DeepEPDispatcher:
         combined = DeepEPCombineFunction.apply(x, topk_weights, handle, self)
         slot["combined"] = combined.detach()
         return combined
+
+    @property
+    def replays_combine(self) -> bool:
+        """Whether a recompute's :meth:`combine` returns the first pass's result, reading only its input's dtype: every
+        dispatcher but the identity."""
+        return not self._noop
 
     def destroy(self, *, free_buffer: bool = True) -> None:
         """Drop this layer's claim (idempotent). With ``free_buffer``, COLLECTIVE over the EP group: freed once no

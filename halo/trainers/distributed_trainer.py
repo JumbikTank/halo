@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """The trainer spine every distributed trainer composes before its TRL/HF base; each concern lives in a sibling
 module."""
 
@@ -7,6 +8,7 @@ from typing import Any, ClassVar, Literal
 import torch
 import torch.nn as nn
 
+from halo.callbacks.gc_freeze import gc_freeze_callback
 from halo.checkpoint.parallel.adapters import reject_adapters_over_drawn_weights
 from halo.checkpoint.parallel.ep import reject_unmergeable_ep_sharded_save
 from halo.configs.script_arguments import DEFAULT_MAX_CONSECUTIVE_NONFINITE_STEPS
@@ -445,6 +447,9 @@ class DistributedTrainerMixin(
         self._verify_save_disk_space()
         # Setup varies per rank (TP materialization, EP patching), so ranks re-align before the first step.
         barrier()
+        # Every trainer family: a full cyclic collection mid-step would otherwise walk the model, data and trainer.
+        if (gc_callback := gc_freeze_callback()) is not None:
+            self.add_callback(gc_callback)
 
     def _restore_trl_overrides(self) -> None:
         """Take back what TRL's constructor changed: the router aux-loss fields, the deferred Liger flag, HF's inferred

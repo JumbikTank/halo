@@ -1,3 +1,4 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Recompute scopes shared by an activation checkpoint's two passes, and the gradient-checkpointing enable that
 installs them. A scope makes the pass count an exact recompute signal and lets a layer replay first-pass results. Also
 the input a reentrant checkpoint needs for its layer's trainable parameters to take a gradient, and the forward
@@ -32,17 +33,22 @@ def _stack() -> list[RecomputeScope]:
 class RecomputeScope:
     """``slot(owner, name)`` hands out that owner's cache dict in call order within the pass: the first pass creates
     slots, the recompute re-reads them positionally. Keyed by checkpoint frame, as a 1F1B pipeline schedule keeps
-    several microbatches in flight and the non-reentrant checkpoint runs both passes with grad enabled."""
+    several microbatches in flight and the non-reentrant checkpoint runs both passes with grad enabled. ``discarded``
+    holds the ids of the modules whose output the running pass reads nowhere
+    (:mod:`~halo.models.recompute_terminal`)."""
 
-    __slots__ = ("_slots", "_cursors", "_pass", "grad_enabled")
+    __slots__ = ("_slots", "_cursors", "_pass", "grad_enabled", "reentrant", "discarded")
 
-    def __init__(self):
+    def __init__(self, *, reentrant: bool = True):
         self._slots: dict[tuple[int, str], list[dict]] = {}
         self._cursors: dict[tuple[int, str], int] = {}
         self._pass = 0
         # Read before the checkpoint's internal no_grad, so this tells a training microbatch from a no_grad reference
         # or eval forward through the same checkpointed block.
         self.grad_enabled = torch.is_grad_enabled()
+        # A reentrant checkpoint's recompute builds the graph its backward runs, and reads none of its outputs' values.
+        self.reentrant = reentrant
+        self.discarded: set[int] = set()
 
     @property
     def is_recompute(self) -> bool:
@@ -104,13 +110,15 @@ def counts_toward_expert_load() -> bool:
 
 
 def scoped_checkpoint_func(inner: Callable) -> Callable:
-    """Wrapping the installed function keeps the checkpoint kwargs the model resolved, ``use_reentrant`` above all."""
+    """Wrapping the installed function keeps the checkpoint kwargs the model resolved, ``use_reentrant`` above all;
+    each call's scope records which of the two checkpoints the call runs (torch's default is reentrant)."""
     if getattr(inner, "_ep_scoped", False):
         return inner
+    declares_non_reentrant = _declares_non_reentrant(inner)
 
     @functools.wraps(inner)
     def scoped(function: Callable, *args, **kwargs):
-        scope = RecomputeScope()
+        scope = RecomputeScope(reentrant=kwargs.get("use_reentrant", not declares_non_reentrant) is not False)
 
         def in_scope(*call_args, **call_kwargs):
             with scope:

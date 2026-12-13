@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Expert-kernel warmup before the first DeepEP dispatch. A cold Triton or CUTLASS kernel compiles between dispatch and
 combine while peers spin in DeepEP's barrier, whose budget bounds rank skew."""
 
@@ -68,10 +69,12 @@ class _RecordingLayer(StubEPLayerBase):
         self.events: list[tuple] = []
         self.dispatcher = _RecordingDispatcher(self.events)
 
-    def _grouped_expert_ffn(self, sorted_tokens, offs, sorted_expert_ids, output_dtype):
+    def _grouped_expert_ffn(self, sorted_tokens, offs, sorted_expert_ids, output_dtype, *, routing_weights=None):
         """Only the warm-up calls the real FFN, the compute being stubbed."""
         self.events.append(("warm_gemm", sorted_tokens.shape[0] // self.experts_per_rank))
-        return super()._grouped_expert_ffn(sorted_tokens, offs, sorted_expert_ids, output_dtype)
+        return super()._grouped_expert_ffn(
+            sorted_tokens, offs, sorted_expert_ids, output_dtype, routing_weights=routing_weights
+        )
 
     def _warm_expert_activation(self, gate_up: torch.Tensor) -> torch.Tensor:
         self.events.append(("warm", tuple(gate_up.shape), torch.is_grad_enabled()))
@@ -388,7 +391,10 @@ def test_the_backward_check_fails_without_the_permute_warm_up(monkeypatch, layou
 
 
 def test_the_backward_check_fails_with_the_tokens_gradient_only(monkeypatch):
-    """GptOss's expert-bias gather takes the bias parameter as input, so the tokens' gradient never reaches it."""
+    """GptOss's expert-bias gather takes the bias parameter as input, so the tokens' gradient never reaches it. With the
+    routing weights in the activation the down bias's gather also takes them, so the weights' gradient would reach it:
+    the control runs with the weights in the unpermute."""
+    monkeypatch.setattr(compute, "_WEIGHTED_ACTIVATION", False)
     layer = gemm_layer("gpt_oss", "ep2", "defaults")
 
     def without_parameters(warmed):
@@ -423,9 +429,9 @@ def test_the_adapter_check_fails_its_negative_control(monkeypatch):
     layer = gemm_layer("qwen3_moe", "ep2", "expert_lora")
     ffn = type(layer)._grouped_expert_ffn
 
-    def adapters_off(self, *args):
+    def adapters_off(self, *args, **kwargs):
         self._expert_adapters_enabled = False
-        return ffn(self, *args)
+        return ffn(self, *args, **kwargs)
 
     with monkeypatch.context() as patched:
         patched.setattr(type(layer), "_grouped_expert_ffn", adapters_off)
@@ -462,7 +468,7 @@ def test_the_native_fp8_backward_warms_each_trainable_banks_long_group_wgrad(mon
     monkeypatch.setattr(compute, "warm_fp8_wgrad", lambda *args: warmed.append(args))
     layer = gemm_layer(family, "ep2", "defaults")
     # The FFN itself needs the DeepGEMM wheel; its warm-up is the launch tests' above.
-    monkeypatch.setattr(type(layer), "_grouped_expert_ffn", lambda self, tokens, offs, expert_ids, dtype: tokens)
+    monkeypatch.setattr(type(layer), "_grouped_expert_ffn", lambda self, tokens, *args, **kwargs: tokens)
     banks = [(name, bank) for name, bank in layer._base_expert_named_params() if bank.ndim == 3]
     assert len(banks) >= 2 and all(bank.requires_grad for _, bank in banks)
     banks[0][1].requires_grad_(False)

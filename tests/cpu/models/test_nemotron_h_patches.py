@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Nemotron-H's Mamba scan against upstream's and against each document run alone, and the values upstream's trainer
 reads differently from the release and both engines. ``in_proj`` is scaled up where a row must cross: at stock init a
 crossed boundary moves the logits by rounding alone."""
@@ -27,6 +28,7 @@ from halo.model_loading.model_preparation import apply_family_patches, auto_load
 from halo.models.attention.tree import resolve_tree_plan_options
 from halo.models.families import nemotron_h
 from halo.models.families.nemotron_h import (
+    UPSTREAM_GATED_NORM_FORWARD,
     UPSTREAM_MAMBA2_CHUNK_SCAN,
     UPSTREAM_MAMBA2_MIXER_FORWARD,
     UPSTREAM_MAMBA2_MIXER_INIT,
@@ -51,6 +53,7 @@ _STOCK_ATTRIBUTES = {
     (nemotron_modeling, "mamba2_split_conv1d_scan_combined"): UPSTREAM_MAMBA2_SPLIT_CONV1D_SCAN_COMBINED,
     (_MIXER, "__init__"): UPSTREAM_MAMBA2_MIXER_INIT,
     (_MIXER, "forward"): UPSTREAM_MAMBA2_MIXER_FORWARD,
+    (nemotron_modeling.NemotronHRMSNormGated, "forward"): UPSTREAM_GATED_NORM_FORWARD,
     (_SCALE, "__init__"): UPSTREAM_RADIO_LAYER_SCALE_INIT,
     (peft_tuners_utils, "_check_lora_target_modules_mamba"): UPSTREAM_PEFT_MAMBA_TARGET_CHECK,
 }
@@ -278,6 +281,94 @@ def test_a_cached_row_of_documents_is_refused():
         nemotron_h._document_chunk_scan(
             **inputs, **_scan_arguments(return_final_states=True), seq_idx=_seq_idx(_LENGTHS)
         )
+
+
+def _scalar_gated_scan(q, k, v, g, scale, cu_seqlens=None, cu_seqlens_cpu=None):
+    """FLA's ``chunk_simple_gla`` contract one token at a time in float64: ``S_t = exp(g_t) S_{t-1} + k_t v_t^T`` and
+    ``o_t = scale q_t S_t``, each ``cu_seqlens`` segment from a zero state."""
+    batch, length, heads, key_dim = q.shape
+    edges = [0, length] if cu_seqlens is None else cu_seqlens_cpu.tolist()
+    rows = []
+    for row in range(batch):
+        outputs = []
+        for start, stop in zip(edges[:-1], edges[1:], strict=True):
+            state = torch.zeros(heads, key_dim, v.shape[-1], dtype=torch.float64)
+            for t in range(start, stop):
+                decay = g[row, t].double().exp()[:, None, None]
+                state = decay * state + k[row, t].double()[:, :, None] * v[row, t].double()[:, None, :]
+                outputs.append(scale * torch.einsum("hk,hkv->hv", q[row, t].double(), state))
+        rows.append(torch.stack(outputs))
+    return torch.stack(rows).to(q.dtype), None
+
+
+@pytest.fixture
+def float64_fused_kernel(monkeypatch):
+    """FLA's kernel is Triton-only: the fused route's mapping onto its contract, checked on the CPU in float64."""
+    monkeypatch.setattr(nemotron_h, "chunk_simple_gla", _scalar_gated_scan)
+    monkeypatch.setattr(nemotron_h, "_FUSED_SCAN_DTYPE", torch.float64)
+
+
+def _fused_and_eager(rows: tuple[tuple[int, ...], ...], *, bounds: bool = True):
+    """The fused route and the eager per-document body over the same packed rows, each with its gradients into every
+    scan input."""
+    seq_idx = torch.cat([_seq_idx(row) for row in rows])
+    inputs = _scan_inputs(len(rows), seq_idx.shape[1], requires_grad=True)
+    arguments = _scan_arguments()
+    for name in ("A", "D", "dt_bias"):
+        inputs[name] = arguments.pop(name).clone().requires_grad_(True)
+    eager = nemotron_h._document_chunk_scan(**inputs, **arguments, seq_idx=seq_idx)
+    fused = nemotron_h._fused_chunk_scan(
+        nemotron_h._document_bounds(seq_idx) if bounds else None,
+        **inputs,
+        **{name: arguments[name] for name in ("chunk_size", "dt_softplus", "dt_limit")},
+    )
+    leaves = list(inputs.values())
+    upstream_grad = torch.randn(eager.shape, generator=torch.Generator().manual_seed(_SEED))
+    eager_grads = torch.autograd.grad(eager, leaves, upstream_grad)
+    fused_grads = torch.autograd.grad(fused, leaves, upstream_grad)
+    return (fused, fused_grads), (eager, eager_grads)
+
+
+@pytest.mark.parametrize(
+    "rows", [(_LENGTHS,), ((9, 15), (24,), (3, 3, 18))], ids=["one_row", "documents_on_several_rows"]
+)
+def test_the_fused_route_equals_each_document_alone(float64_fused_kernel, rows):
+    """Output and the gradient of every scan input, A, D and dt_bias included, against the eager body, which scans each
+    document alone."""
+    (fused, fused_grads), (eager, eager_grads) = _fused_and_eager(rows)
+    assert fused.dtype == eager.dtype == torch.float32
+    assert _rel(fused, eager) < _EXACT
+    for grad, reference in zip(fused_grads, eager_grads, strict=True):
+        assert _rel(grad, reference) < _EXACT
+
+
+def test_the_fused_route_without_bounds_crosses_documents(float64_fused_kernel):
+    """The control: the same kernel over the row as one sequence carries state across documents."""
+    (fused, _), (eager, _) = _fused_and_eager((_LENGTHS,), bounds=False)
+    assert _rel(fused, eager) > _CROSSED
+
+
+def test_the_fused_route_equals_upstream_on_whole_rows(float64_fused_kernel):
+    """Rows of one document each run batched, without bounds, on FLA's chunk grid in place of the release's."""
+    inputs = _scan_inputs(3, 37)
+    arguments = _scan_arguments()
+    fused = nemotron_h._fused_chunk_scan(
+        None,
+        **inputs,
+        **{name: arguments[name] for name in ("A", "chunk_size", "D", "dt_bias", "dt_softplus", "dt_limit")},
+    )
+    assert _rel(fused, UPSTREAM_MAMBA2_CHUNK_SCAN(**inputs, **arguments)) < _EXACT
+
+
+def test_document_bounds_run_row_major_and_are_the_same_objects_for_every_layer():
+    """FLA caches its chunk indices on the identity of ``cu_seqlens``: every layer of a forward must hand it the same
+    tensors."""
+    seq_idx = torch.cat([_seq_idx(row) for row in ((9, 15), (24,), (3, 3, 18))])
+    first = nemotron_h._document_bounds(seq_idx)
+    assert first.host.tolist() == [0, 9, 24, 48, 51, 54, 72]
+    assert first.device.tolist() == first.host.tolist() and first.device.dtype == torch.int32
+    again = nemotron_h._document_bounds(seq_idx.detach())
+    assert again.device is first.device and again.host is first.host
 
 
 def test_every_mamba_layer_reads_one_host_copy_of_the_boundaries(patched, monkeypatch):

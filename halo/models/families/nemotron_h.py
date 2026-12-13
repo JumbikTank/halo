@@ -1,8 +1,11 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
 """Toolkit patches for upstream Nemotron-H and its Radio vision tower: the Mamba scan rewritten per group and per
-document, and the two values no serving engine reads the way upstream's trainer does. Idempotent; a moved upstream
-signature fails loud. The composite's head accessors, which change no forward, are set at import."""
+document, on CUDA through FLA's chunked scalar-gated kernel between fused Triton kernels (with the gated norm), and the
+two values no serving engine reads the way upstream's trainer does. Idempotent; a moved upstream signature fails loud.
+The composite's head accessors, which change no forward, are set at import."""
 
 import functools
+import itertools
 import logging
 from types import ModuleType
 from typing import NamedTuple
@@ -13,10 +16,14 @@ import torch.nn.functional as F
 import transformers.models.nemotron_h.modeling_nemotron_h as nemotron_modeling
 import transformers.models.nemotron_h_omni.modeling_nemotron_h_omni as omni_modeling
 import transformers.models.radio.modeling_radio as radio_modeling
+from fla.ops.simple_gla import chunk_simple_gla
 from torch import nn
 
+from halo.kernels import nemotron_mamba
+from halo.kernels.nemotron_mamba import grouped_gated_rmsnorm, mamba2_discretize, mamba2_skip_add, runs_gated_norm
 from halo.models.attention.tensor_memo import TensorMemo
 from halo.models.gradient_checkpointing import patch_layer_forward
+from halo.models.recompute_terminal import patch_terminal_skips
 from halo.models.row_documents import row_documents
 from halo.models.upstream.conversion_overrides import NEMOTRON_H_COMPOSITE_CLASS
 from halo.models.upstream.upstream_guard import verify_upstream_parameters
@@ -32,6 +39,7 @@ UPSTREAM_MAMBA2_CHUNK_SCAN = nemotron_modeling.mamba2_chunk_scan
 UPSTREAM_MAMBA2_SPLIT_CONV1D_SCAN_COMBINED = nemotron_modeling.mamba2_split_conv1d_scan_combined
 UPSTREAM_MAMBA2_MIXER_INIT = nemotron_modeling.NemotronHMamba2Mixer.__init__
 UPSTREAM_MAMBA2_MIXER_FORWARD = nemotron_modeling.NemotronHMamba2Mixer.forward
+UPSTREAM_GATED_NORM_FORWARD = nemotron_modeling.NemotronHRMSNormGated.forward
 UPSTREAM_RADIO_LAYER_SCALE_INIT = radio_modeling.RadioLayerScale.__init__
 # None on a PEFT release without it, which apply_nemotron_h_patches refuses.
 UPSTREAM_PEFT_MAMBA_TARGET_CHECK = getattr(peft_tuners_utils, "_check_lora_target_modules_mamba", None)
@@ -73,6 +81,28 @@ def _resolve_row_layout(seq_idx: torch.Tensor) -> _RowLayout:
 
 # Every Mamba layer of a forward and its recompute read one host copy of the row's boundaries.
 _row_layout = TensorMemo(_resolve_row_layout)
+
+
+class _DocumentBounds(NamedTuple):
+    """Every document's start in the rows flattened row-major, and the end: FLA's ``cu_seqlens``, on the device and on
+    the host, the same two objects for every Mamba layer of a forward and its recompute, so FLA's identity cache
+    derives its chunk indices once."""
+
+    device: torch.Tensor
+    host: torch.Tensor
+
+
+def _resolve_document_bounds(seq_idx: torch.Tensor) -> _DocumentBounds:
+    lengths = [length for row in _row_layout(seq_idx).lengths_per_row for length in row]
+    host = torch.tensor([0, *itertools.accumulate(lengths)], dtype=torch.int32)
+    return _DocumentBounds(host.to(seq_idx.device), host)
+
+
+_document_bounds = TensorMemo(_resolve_document_bounds)
+# The dtype q, k and v reach FLA's kernel in; its dots accumulate in fp32 either way, and the decay stays fp32.
+_FUSED_SCAN_DTYPE = torch.bfloat16
+# Devices FLA's Triton scan runs on; the elementwise regions around it follow nemotron_mamba.KERNEL_DEVICE_TYPES.
+_FUSED_SCAN_DEVICE_TYPES = ("cuda",)
 
 
 def _grouped_chunk_scan(hidden_states, dt, A, B, C, chunk_size, D, dt_bias, initial_states, dt_softplus, dt_limit):
@@ -132,6 +162,45 @@ def _grouped_chunk_scan(hidden_states, dt, A, B, C, chunk_size, D, dt_bias, init
     return (output[:, :length] if pad_size > 0 else output), final_state
 
 
+def _eager_scan_inputs(hidden_states, dt, A, dt_bias, dt_softplus, dt_limit) -> tuple[torch.Tensor, torch.Tensor]:
+    """:func:`~halo.kernels.nemotron_mamba.mamba2_discretize` in torch: ``(v, g)``."""
+    dt = dt + dt_bias.to(dt.dtype)
+    if dt_softplus:
+        dt = F.softplus(dt)
+    dt = torch.clamp(dt, min=dt_limit[0], max=dt_limit[1]).float()
+    return (hidden_states.float() * dt[..., None]).to(_FUSED_SCAN_DTYPE), A.to(dt.dtype) * dt
+
+
+def _fused_chunk_scan(
+    bounds: _DocumentBounds | None, hidden_states, dt, A, B, C, chunk_size, D, dt_bias, dt_softplus, dt_limit
+) -> torch.Tensor:
+    """The scan of :func:`_grouped_chunk_scan` without a cached state, as FLA's scalar-gated linear attention: with
+    ``dA = A dt``, state ``h_t = exp(dA_t) h_{t-1} + B_t (x_t dt_t)`` and ``y_t = C_t h_t + D x_t``, so q is C, k is
+    B (each group's repeated over its heads, as upstream assigns head ``h`` to group ``h // (heads // groups)``), v is
+    ``x dt`` and the gate ``dA``. With ``bounds`` the rows run flattened, each document from a zero state. The chunk
+    grid is FLA's own: the scan's value does not depend on it. Returns fp32, as the eager body does. On a kernel device
+    the step, ``v``, ``dA`` and the ``D x`` skip run fused (:mod:`halo.kernels.nemotron_mamba`), rounded as here."""
+    del chunk_size
+    batch, length, heads, head_dim = hidden_states.shape
+    heads_per_group = heads // B.shape[2]
+    fused = hidden_states.device.type in nemotron_mamba.KERNEL_DEVICE_TYPES
+    if fused:
+        v, gate = mamba2_discretize(hidden_states, dt, A, dt_bias, dt_softplus, dt_limit, _FUSED_SCAN_DTYPE)
+    else:
+        v, gate = _eager_scan_inputs(hidden_states, dt, A, dt_bias, dt_softplus, dt_limit)
+
+    q, k = (part.to(_FUSED_SCAN_DTYPE).repeat_interleave(heads_per_group, dim=2) for part in (C, B))
+    if bounds is None:
+        output, _ = chunk_simple_gla(q, k, v, g=gate, scale=1.0)
+    else:
+        q, k, v, gate = (part.reshape(1, batch * length, *part.shape[2:]) for part in (q, k, v, gate))
+        output, _ = chunk_simple_gla(q, k, v, g=gate, scale=1.0, cu_seqlens=bounds.device, cu_seqlens_cpu=bounds.host)
+    output = output.reshape(batch, length, heads, head_dim)
+    if fused:
+        return mamba2_skip_add(output, hidden_states, D)
+    return output.float() + D[..., None] * hidden_states.float()
+
+
 def _split_documents(tensor: torch.Tensor, lengths_per_row: tuple[tuple[int, ...], ...]) -> list[torch.Tensor]:
     """One split per row, as one slice per document would zero-fill the whole row per document in the backward."""
     return [
@@ -181,7 +250,8 @@ def _document_chunk_scan(
     seq_idx=None,
     **_kwargs,
 ):
-    """Autocast off, as it would run the state contractions of this fp32 body in bf16."""
+    """Autocast off, as it would run the state contractions of this fp32 body in bf16. A training row on FLA's device,
+    which carries no state in or out, takes FLA's kernel."""
     scan_arguments = {
         "chunk_size": chunk_size,
         "D": D,
@@ -191,12 +261,17 @@ def _document_chunk_scan(
     }
     with torch.autocast(hidden_states.device.type, enabled=False):
         layout = None if seq_idx is None else _row_layout(seq_idx)
-        if layout is not None and sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]:
-            if initial_states is not None or return_final_states:
-                raise ValueError(
-                    "A row holding several documents has no one state to carry through a cache; seq_idx marks "
-                    "training rows, which take none."
-                )
+        documents = layout is not None and sum(map(len, layout.lengths_per_row)) > hidden_states.shape[0]
+        if documents and (initial_states is not None or return_final_states):
+            raise ValueError(
+                "A row holding several documents has no one state to carry through a cache; seq_idx marks "
+                "training rows, which take none."
+            )
+        fused = hidden_states.device.type in _FUSED_SCAN_DEVICE_TYPES
+        if fused and initial_states is None and not return_final_states:
+            bounds = _document_bounds(seq_idx) if documents else None
+            return _fused_chunk_scan(bounds, hidden_states, dt, A, B, C, **scan_arguments)
+        if documents:
             return _scan_documents(layout, hidden_states, dt, A, B, C, initial_states=None, **scan_arguments)
         output, final_state = _grouped_chunk_scan(
             hidden_states, dt, A, B, C, initial_states=initial_states, **scan_arguments
@@ -231,6 +306,20 @@ def _patch_mamba_mixer() -> None:
 
     mixer_cls.__init__ = __init__
     patch_layer_forward(mixer_cls, forward)
+
+
+def _patch_gated_norm() -> None:
+    """Upstream's body on its own devices and dtypes; on a kernel device one fused Triton pass each way."""
+    norm_cls = nemotron_modeling.NemotronHRMSNormGated
+    original_forward = norm_cls.forward
+
+    @functools.wraps(original_forward)
+    def forward(self, hidden_states, gate=None):
+        if runs_gated_norm(hidden_states, gate, self.weight, self.group_size):
+            return grouped_gated_rmsnorm(hidden_states, gate, self.weight, self.group_size, self.variance_epsilon)
+        return original_forward(self, hidden_states, gate)
+
+    patch_layer_forward(norm_cls, forward)
 
 
 def _require_peft_mamba_target_check():
@@ -293,6 +382,22 @@ def set_composite_head_accessors(module: ModuleType) -> None:
 set_composite_head_accessors(omni_modeling)
 
 
+def _block_terminals(block: nn.Module) -> tuple[nn.Module, ...]:
+    """A block returns its residual plus its mixer's output, so a mixer's last projection reaches it through that add
+    alone: the Mamba mixer's ``out_proj``, attention's ``o_proj``, the dense MLP's ``down_proj``, and in a MoE
+    (upstream's or the EP layer that adopted its modules) ``fc2_latent_proj`` after the combine and the shared
+    expert's ``down_proj``, which the routed output only adds to."""
+    mixer = block.mixer
+    if isinstance(mixer, nemotron_modeling.NemotronHMamba2Mixer):
+        return mixer, mixer.out_proj
+    if isinstance(mixer, nemotron_modeling.NemotronHAttention):
+        return mixer, mixer.o_proj
+    if isinstance(mixer, nemotron_modeling.NemotronHMLP):
+        return mixer, mixer.down_proj
+    shared = mixer.shared_experts
+    return mixer, mixer.fc2_latent_proj, shared, shared.down_proj
+
+
 def apply_nemotron_h_patches() -> None:
     if nemotron_modeling.mamba2_chunk_scan is _document_chunk_scan:
         return
@@ -322,15 +427,20 @@ def apply_nemotron_h_patches() -> None:
         mixer_cls.forward, ("self", "hidden_states", "cache", "attention_mask", "kwargs"), patch
     )
     verify_upstream_parameters(radio_modeling.RadioLayerScale.__init__, ("self", "config"), patch)
+    verify_upstream_parameters(
+        nemotron_modeling.NemotronHRMSNormGated.forward, ("self", "hidden_states", "gate"), patch
+    )
     peft_mamba_check = _require_peft_mamba_target_check()
     verify_upstream_parameters(peft_mamba_check, ("peft_config", "model", "target_name"), patch)
     nemotron_modeling.mamba2_chunk_scan = _document_chunk_scan
     nemotron_modeling.mamba2_split_conv1d_scan_combined = _no_fused_scan
     _patch_mamba_mixer()
+    _patch_gated_norm()
     _patch_radio_layer_scale()
     _patch_peft_mamba_target_check(peft_mamba_check)
+    patch_terminal_skips(nemotron_modeling.NemotronHBlock, _block_terminals)
     if is_global_main_process():
         logger.info(
-            "Patched Nemotron-H's Mamba scan per group and document, its time-step limit, Radio's lambda1, and PEFT's "
-            "Mamba target check to admit out_proj"
+            "Patched Nemotron-H's Mamba scan per group and document (fused regions on CUDA), its gated norm, its "
+            "time-step limit, Radio's lambda1, and PEFT's Mamba target check to admit out_proj"
         )
