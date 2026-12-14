@@ -1,6 +1,6 @@
 # Submission
 
-> Superseded on Dec 13 by `opt/nemotron-offline-grpo`, the final entry of this track. This branch stays public with `final_review: false` as the record of the earlier measurements.
+> Superseded on Dec 13 by `opt/nemotron-offline-grpo`, the final entry of this track. This branch, `opt/nemotron-bulk-bake`, stays public with `final_review: false` as the record of the earlier measurements.
 
 *Modified by the team led by @JumbikTank for the Halo Competition.*
 
@@ -12,7 +12,7 @@
 - Reference row (optimization tracks): nemotron-3.5-lightning-offline-grpo-ep8
 - Best-use tracks: modal, lovable
 - Team lead: @JumbikTank
-- Branch of the public fork that holds the final code: opt/nemotron-bulk-bake
+- Branch of the public fork that holds the final code: opt/nemotron-offline-grpo
 
 ## What changed and why
 
