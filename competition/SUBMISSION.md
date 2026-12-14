@@ -8,7 +8,7 @@
 - Model: Qwen/Qwen3-4B-Instruct-2507
 - Category (optimization tracks): other
 - Reference row (optimization tracks): qwen3-4b-offline-grpo-1gpu
-- Best-use tracks: modal, lovable
+- Best-use tracks: modal, lovable, white-circle, openrouter, firecrawl
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/qwen-offline-grpo
 
@@ -33,7 +33,7 @@ About 3 minutes for the head command.
 
 ## What it builds on
 
-[Droptops: selective checkpointing](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) · [Droptops: FA3 and single-document boundaries](https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41) · [mevlanayalcin: clip hand-off](https://github.com/mevlanayalcin/halo/commit/1f7a4c89a36de34623c0ab15da23c9f8f28322fe)
+[Droptops: selective checkpointing](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) · [Droptops: FA3 and single-document boundaries](https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41) · [mevlanayalcin: clip hand-off](https://github.com/mevlanayalcin/halo/commit/1f7a4c89a36de34623c0ab15da23c9f8f28322fe) · [irajmoradi: gc.freeze](https://github.com/irajmoradi/halo/commit/ae8f2b5980c0b928b0322a1a66bb3200b18b9fd4) · [AMD MLPerf Training 6.1](https://rocm.blogs.amd.com/artificial-intelligence/mlperf-training-v6.1/README.html) · [modded-nanogpt PR 344](https://github.com/KellerJordan/modded-nanogpt/pull/344)
 
 ## Limits
 

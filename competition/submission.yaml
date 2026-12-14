@@ -5,6 +5,9 @@ track: opt-hf
 partner_tracks:
 - modal
 - lovable
+- white-circle
+- openrouter
+- firecrawl
 title: 'Qwen3-4B: fewer kernel launches for short rows, less padding for long batches'
 description: The offline trainer packs real tokens and projects only scored positions. An activation budget decides when
   to skip recomputation. On Hopper an uncheckpointed Qwen3 decoder runs as a compiled layer around FlashAttention, and
@@ -63,9 +66,19 @@ finetune:
   post: ''
 partner:
   used: 'Modal: separate CPU model and data staging (68.2 s), then one 1×H200 worker (1615.22 s including setup and controls).
-    The paired comparison kept both commits on that node and used the same read-only input snapshot. Lovable built the
-    shared comparison page and command builder (12.9 credits across seven entries). Its earlier build is not the source
-    of the numbers here.'
+    The paired comparison kept both commits on that node and used the same read-only input snapshot. Lovable built the shared
+    comparison page and command builder (12.9 credits across seven entries). Its earlier build is not the source of the numbers
+    here. The Lovable page''s first version came from 7 prompts (12.9 credits); its games and later sections were written
+    in Lovable''s code editor, and Lovable builds and hosts it. White Circle ran its stock prompt-injection policy and a
+    policy we wrote from the competition''s rule over what this release publishes, before publication: every text file the
+    nine branches add or change, every visible agent message, every text file of the writeup site and the source of the Lovable
+    page, more than 380 documents and 7.5 million characters. 0 chunks were flagged, the positive control was flagged, and
+    nothing was charged. Firecrawl fetched the 55 external sources that the manifests and writeups cite, to catch dead or
+    moved links before the cutoff: all resolved, 109 credits over two passes, plus 49 on a search for other teams'' public
+    writeups. OpenRouter sent the twelve writeup pages to three models from other labs (google/gemini-4-hydrogen, deepseek/deepseek-v4.1-flash-1017,
+    qwen/qwen4-max) as an independent check of the text: 62 requests, $3.27 including a first run lost to a script error;
+    four of 609 reported issues held up and the passages they named were corrected. These three checks are shared across
+    seven entries and changed no measurement.'
   url: https://halo-without-wasted-work.lovable.app
   video: ''
 final_review: true
@@ -74,6 +87,9 @@ builds_on:
 - https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2
 - https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41
 - https://github.com/mevlanayalcin/halo/commit/1f7a4c89a36de34623c0ab15da23c9f8f28322fe
+- https://github.com/irajmoradi/halo/commit/ae8f2b5980c0b928b0322a1a66bb3200b18b9fd4
+- https://rocm.blogs.amd.com/artificial-intelligence/mlperf-training-v6.1/README.html
+- https://github.com/KellerJordan/modded-nanogpt/pull/344
 writeup: https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/qwen-offline-grpo.md
 artifacts:
 - competition/experiments/qwen3-4b-offline-grpo-1gpu/controls.json
@@ -93,5 +109,5 @@ notes: "Original measured head 090b774c89147bd600b1863eb570522db35f0173. The che
 limitations: Peak memory increased at batch 8. The compiled path requires unsharded Qwen3, FA3 and inactive checkpointing.
   With deferred clipping, optimizer callbacks see unclipped gradients.
 extra:
-  model: Qwen/Qwen3-4B-Instruct-2507
-  reference_row: qwen3-4b-offline-grpo-1gpu
+  model: 'Qwen/Qwen3-4B-Instruct-2507'
+  reference_row: 'qwen3-4b-offline-grpo-1gpu'
