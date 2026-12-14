@@ -5,6 +5,9 @@ track: opt-mistral
 partner_tracks:
 - modal
 - lovable
+- white-circle
+- openrouter
+- firecrawl
 title: 'Mistral Small 4: one GRPO forward per rank instead of one per row'
 description: Mistral scales attention queries by position, so the base sends each completion through the model alone.
   The offline trainer now packs each rank’s rows, restarting positions and passing document boundaries to FlashAttention.
@@ -58,10 +61,20 @@ finetune:
   post: ''
 partner:
   used: 'Modal: separate CPU FP8 download, BF16 conversion and data preparation (2015.9 s), then one 8×B300 worker (3752.42
-    s including setup and controls). The paired comparison kept both commits on that node and used the same read-only
-    input snapshot. Additional controls: 89.59 s on two B300s and 869.79 s on eight B300s. Lovable built the shared comparison
-    page and command builder (12.9 credits across seven entries). Its earlier build is not the source of the numbers
-    here.'
+    s including setup and controls). The paired comparison kept both commits on that node and used the same read-only input
+    snapshot. Additional controls: 89.59 s on two B300s and 869.79 s on eight B300s. Lovable built the shared comparison
+    page and command builder (12.9 credits across seven entries). Its earlier build is not the source of the numbers here.
+    The Lovable page''s first version came from 7 prompts (12.9 credits); its games and later sections were written in Lovable''s
+    code editor, and Lovable builds and hosts it. White Circle ran its stock prompt-injection policy and a policy we wrote
+    from the competition''s rule over what this release publishes, before publication: every text file the nine branches
+    add or change, every visible agent message, every text file of the writeup site and the source of the Lovable page, more
+    than 380 documents and 7.5 million characters. 0 chunks were flagged, the positive control was flagged, and nothing was
+    charged. Firecrawl fetched the 55 external sources that the manifests and writeups cite, to catch dead or moved links
+    before the cutoff: all resolved, 109 credits over two passes, plus 49 on a search for other teams'' public writeups.
+    OpenRouter sent the twelve writeup pages to three models from other labs (google/gemini-4-hydrogen, deepseek/deepseek-v4.1-flash-1017,
+    qwen/qwen4-max) as an independent check of the text: 62 requests, $3.27 including a first run lost to a script error;
+    four of 609 reported issues held up and the passages they named were corrected. These three checks are shared across
+    seven entries and changed no measurement.'
   url: https://halo-without-wasted-work.lovable.app
   video: ''
 final_review: true
@@ -70,6 +83,7 @@ builds_on:
 - https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2
 - https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41
 - https://github.com/pytorch/pytorch/tree/70d99e998b4955e0049d13a98d77ae1b14db1f45/aten/src/ATen/native/cuda
+- https://github.com/solumos/halo/tree/84fff0187fa86b5f8d4854c2192d52b373af23ca
 writeup: https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/mistral-offline-grpo.md
 artifacts:
 - competition/experiments/mistral-small-4-offline-grpo-ep8/controls.json
@@ -90,5 +104,5 @@ limitations: Gradient norms changed. The step-time gain is not a launch-time gai
   exceeded the rerun budget on this host. Convert the BF16 weights once before measuring. Other devices and parallel
   layouts were not timed.
 extra:
-  model: mistralai/Mistral-Small-4-119B-2603
-  reference_row: mistral-small-4-offline-grpo-ep8
+  model: 'mistralai/Mistral-Small-4-119B-2603'
+  reference_row: 'mistral-small-4-offline-grpo-ep8'

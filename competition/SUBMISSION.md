@@ -8,7 +8,7 @@
 - Model: mistralai/Mistral-Small-4-119B-2603
 - Category (optimization tracks): async-rl
 - Reference row (optimization tracks): mistral-small-4-offline-grpo-ep8
-- Best-use tracks: modal, lovable
+- Best-use tracks: modal, lovable, white-circle, openrouter, firecrawl
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/mistral-offline-grpo
 
@@ -32,7 +32,7 @@ About 6 minutes for the head command. First prepare the BF16 conversion per READ
 
 ## What it builds on
 
-[Droptops: GRPO packing](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) · [Droptops: explicit FlashAttention boundaries](https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41) · [PyTorch: CUDA arithmetic](https://github.com/pytorch/pytorch/tree/70d99e998b4955e0049d13a98d77ae1b14db1f45/aten/src/ATen/native/cuda)
+[Droptops: GRPO packing](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) · [Droptops: explicit FlashAttention boundaries](https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41) · [PyTorch: CUDA arithmetic](https://github.com/pytorch/pytorch/tree/70d99e998b4955e0049d13a98d77ae1b14db1f45/aten/src/ATen/native/cuda) · [solumos: an FP32 AdamW variant](https://github.com/solumos/halo/tree/84fff0187fa86b5f8d4854c2192d52b373af23ca)
 
 ## Limits
 
