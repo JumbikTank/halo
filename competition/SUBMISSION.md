@@ -8,7 +8,7 @@
 - Model: thinkingmachines/Inkling-2-Mini
 - Category (optimization tracks): sft-step-time
 - Reference row (optimization tracks): inkling2-mini-sft-lora-1gpu
-- Best-use tracks: modal, lovable
+- Best-use tracks: modal, lovable, white-circle, openrouter, firecrawl
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/inkling-bulk-bake
 
@@ -18,7 +18,7 @@ SFT compiles decoder layers but leaves routed experts eager. Compatible rows sha
 
 ## Result
 
-Geometric mean: **2,465.6 → 4,767.9 tokens/s/GPU (1.9337×)**. 1×H200, seed 42, 25 steps, 3 interleaved repeats per side. [Kit record](experiments/inkling2-mini-sft-lora-1gpu/result.json): `4a6c0a60` → `d915ba7f`.
+Geometric mean: **2,465.6 → 4,767.9 tokens/s/GPU (1.9337×)**. 1×H200, seed 42, 25 steps, 3 interleaved repeats per side. [Kit record](experiments/inkling2-mini-sft-lora-1gpu/result.json): `4a6c0a60` → `d915ba7f` (public counterpart `d775585f`, the same `halo/` tree).
 
 - seq 1k, batch 1: 1,237.4 → 2,724.1
 - seq 1k, largest batch that fits (16): 2,698.0 → 5,612.8
