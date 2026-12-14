@@ -29,7 +29,7 @@ track: "opt-meta"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: ["modal", "lovable"]
+partner_tracks: ["modal", "lovable", "white-circle", "openrouter", "firecrawl"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
 title: "Offline GRPO scores padded rows as one padding-free row (on Hopper too) and skips recompute that fits"
@@ -127,7 +127,7 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: "Modal ran the reported comparison on one 8xB300 node (5.66 GPU-hours, two repeats per side). The separate H200 comparison ran on Hugging Face Jobs. Lovable built the shared results page and command builder (12.9 credits across seven entries). Modal code: https://github.com/JumbikTank/halo/blob/47c0103bcd5b9ffb6ae616f4b3599f466f73259b/competition/experiments/modal_reward_clean.py"
+  used: "Modal ran the reported comparison on one 8xB300 node (5.66 GPU-hours, two repeats per side). The separate H200 comparison ran on Hugging Face Jobs. Lovable built the shared results page and command builder (12.9 credits across seven entries). Modal code: https://github.com/JumbikTank/halo/blob/47c0103bcd5b9ffb6ae616f4b3599f466f73259b/competition/experiments/modal_reward_clean.py. A packing-only comparison on a second 8xB300 node cost $55.78. The Lovable page's first version came from 7 prompts (12.9 credits); its games and later sections were written in Lovable's code editor, and Lovable builds and hosts it. White Circle ran its stock prompt-injection policy and a policy we wrote from the competition's rule over what this release publishes, before publication: every text file the nine branches add or change, every visible agent message, every text file of the writeup site and the source of the Lovable page, more than 380 documents and 7.5 million characters. 0 chunks were flagged, the positive control was flagged, and nothing was charged. Firecrawl fetched the 55 external sources that the manifests and writeups cite, to catch dead or moved links before the cutoff: all resolved, 109 credits over two passes, plus 49 on a search for other teams' public writeups. OpenRouter sent the twelve writeup pages to three models from other labs (google/gemini-4-hydrogen, deepseek/deepseek-v4.1-flash-1017, qwen/qwen4-max) as an independent check of the text: 62 requests, $3.27 including a first run lost to a script error; four of 609 reported issues held up and the passages they named were corrected. These three checks are shared across seven entries and changed no measurement."
   url: "https://halo-without-wasted-work.lovable.app"
   video: ""
 
@@ -159,6 +159,9 @@ trajectories: ["competition/trajectories.tar.gz"]
 builds_on:          # anyone else's published work you reused. You only get credit for what you add on top.
   - "https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2"
   - "https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41"
+  - "https://github.com/irajmoradi/halo/commit/ae8f2b5980c0b928b0322a1a66bb3200b18b9fd4"
+  - "https://github.com/mevlanayalcin/halo/commit/ee39f79b4cc4a4407e47cde735eba7f8dfa9b8ba"
+  - "https://rocm.blogs.amd.com/artificial-intelligence/mlperf-training-v6.1/README.html"
 writeup: "https://huggingface.co/spaces/RealPepin/halo-padding-free/blob/main/muse-offline-grpo.md"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to

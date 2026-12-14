@@ -1,3 +1,5 @@
+# Modified by the team led by @JumbikTank for the Halo Competition.
+# Adapted from https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2
 """``HALO_OFFLINE_GRPO_SKIP_RECOMPUTE``: which checkpointed decoder layers an offline GRPO training forward runs
 uncheckpointed, because its activations fit the device. The same kernels see the same values, so the loss and every
 gradient match the checkpointed step's bitwise on deterministic kernels. Adapted from the scoped uncheckpointing in the

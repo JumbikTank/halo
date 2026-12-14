@@ -8,7 +8,7 @@
 - Model: meta-models/Muse-Glimmer-30B
 - Category (optimization tracks): async-rl
 - Reference row (optimization tracks): muse-glimmer-30b-offline-grpo-fsdp2
-- Best-use tracks: modal, lovable
+- Best-use tracks: modal, lovable, white-circle, openrouter, firecrawl
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/muse-offline-grpo
 
@@ -30,7 +30,7 @@ About 13 min for the command above, not the full comparison.
 
 ## What it builds on
 
-[Droptops fa9ef5e](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) · [Droptops 488d05a](https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41)
+[Droptops fa9ef5e](https://github.com/Droptops/halo/tree/fa9ef5eac90c31c2d958f076e59c2692f5b24df2) · [Droptops 488d05a](https://github.com/Droptops/halo/tree/488d05adecf33802d794096445e46b13fb57cc41) · [irajmoradi ae8f2b5](https://github.com/irajmoradi/halo/commit/ae8f2b5980c0b928b0322a1a66bb3200b18b9fd4) · [mevlanayalcin ee39f79](https://github.com/mevlanayalcin/halo/commit/ee39f79b4cc4a4407e47cde735eba7f8dfa9b8ba) · [AMD MLPerf Training 6.1](https://rocm.blogs.amd.com/artificial-intelligence/mlperf-training-v6.1/README.html)
 
 ## Limits
 
