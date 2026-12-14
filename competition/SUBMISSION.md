@@ -8,7 +8,7 @@
 - Model: google/gemma-4-26B-A4B-it
 - Category (optimization tracks): other
 - Reference row (optimization tracks): gemma4-26b-a4b-reward-ep8
-- Best-use tracks: modal, lovable
+- Best-use tracks: modal, lovable, white-circle, openrouter, firecrawl
 - Team lead: @JumbikTank
 - Branch of the public fork that holds the final code: opt/gemma-reward-padding-free
 
@@ -30,7 +30,7 @@ About 9 min for the command above, not the full comparison.
 
 ## What it builds on
 
-No third-party implementation reused. Design precedents are credited in the writeup.
+No third-party implementation reused. Design precedent: [josepha-mayo d6b60c3](https://github.com/josepha-mayo/halo/tree/d6b60c3f2821f8de728f36aba12b75a46a338a15)
 
 ## Limits
 
